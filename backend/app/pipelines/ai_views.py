@@ -203,7 +203,10 @@ class Inpainter:
             # 4 GB card: keep only the active sub-model on the GPU, slice attention, tile the VAE.
             pipe.enable_model_cpu_offload()
             pipe.enable_attention_slicing()
-            pipe.enable_vae_slicing()
+            if hasattr(pipe, "enable_vae_slicing"):
+                pipe.enable_vae_slicing()
+            else:  # diffusers >= 0.4x moved it to the VAE
+                pipe.vae.enable_slicing()
         else:
             pipe = pipe.to(dev)
         pipe.set_progress_bar_config(disable=True)
