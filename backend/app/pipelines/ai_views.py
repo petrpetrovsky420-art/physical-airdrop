@@ -268,6 +268,8 @@ def run_ai_photo(image_path: Path, out_path: Path, progress: ProgressFn, prompt:
     views = camera_path(focus)
     frames, depths, poses = [rgb0], [d0], [np.eye(4)]
     sheet = [rgb0]
+    live_dir = out_path.with_name(f"{out_path.stem}_views")  # each AI view is saved as soon as it is painted
+    live_dir.mkdir(parents=True, exist_ok=True)
     lo, hi = 10.0, 60.0
     for i, view in enumerate(views):
         progress(lo + (hi - lo) * i / len(views), f"AI view {i + 1}/{len(views)} ({view.name}): painting hidden areas")
@@ -299,6 +301,8 @@ def run_ai_photo(image_path: Path, out_path: Path, progress: ProgressFn, prompt:
         depths.append(depth)
         poses.append(view.c2w)
         sheet.append(img)
+        cv2.imwrite(str(live_dir / f"{i + 1:02d}_{view.name}.jpg"), cv2.cvtColor(img, cv2.COLOR_RGB2BGR),
+                    [cv2.IMWRITE_JPEG_QUALITY, 90])
     inpaint.close()
 
     views_jpg = out_path.with_name(f"{out_path.stem}_views.jpg")
