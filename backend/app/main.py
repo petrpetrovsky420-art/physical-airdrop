@@ -6,6 +6,7 @@ the phone needs: one `adb reverse tcp:8443 tcp:8443` on Android, or the PC's LAN
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -45,16 +46,18 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Physical AirDrop backend", version="0.1.0", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+# allow_private_network: let the installed web app (served from the internet, e.g. GitHub Pages)
+# reach this PC on the LAN. Chrome's Private Network Access preflight carries
+# `Access-Control-Request-Private-Network: true`; without the opt-in Starlette rejects it with 400.
+_cors = dict(allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+if "allow_private_network" in inspect.signature(CORSMiddleware.__init__).parameters:
+    _cors["allow_private_network"] = True
+app.add_middleware(CORSMiddleware, **_cors)
 
 
 @app.middleware("http")
 async def private_network_access(request: Request, call_next):
-    """Let the installed web app (served from the internet, e.g. GitHub Pages) reach this PC on the LAN.
-
-    Chrome's Private/Local Network Access sends `Access-Control-Request-Private-Network: true` on the
-    CORS preflight and requires this opt-in header in the answer.
-    """
+    """Fallback for older Starlette without allow_private_network: add the opt-in header ourselves."""
     response = await call_next(request)
     if request.headers.get("access-control-request-private-network") == "true":
         response.headers["Access-Control-Allow-Private-Network"] = "true"

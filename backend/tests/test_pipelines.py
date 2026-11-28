@@ -116,5 +116,6 @@ def test_private_network_preflight(client):
     r = client.options("/api/health", headers={
         "Origin": "https://example.github.io", "Access-Control-Request-Method": "GET",
         "Access-Control-Request-Private-Network": "true"})
+    assert r.status_code == 200, r.text
     assert r.headers.get("access-control-allow-private-network") == "true"
     assert r.headers.get("access-control-allow-origin") in ("*", "https://example.github.io")
