@@ -239,7 +239,14 @@ def main(work: Path) -> None:
     if plane is not None:
         R = _rotation_between(plane[0], np.array([0.0, 1.0, 0.0]))
     Pl = P @ R.T
-    floor_y = float(np.percentile(Pl[:, 1], 2))
+    # Floor height from the ground near where filming started (far-away terrain, depth noise or
+    # stray points must not decide it). The phone is held at roughly chest height, so anything far
+    # outside 0.8-2.2 m below the first camera is treated as a failed estimate.
+    near = np.hypot(Pl[:, 0], Pl[:, 2]) < 6.0
+    floor_y = float(np.percentile(Pl[near, 1] if near.sum() > 500 else Pl[:, 1], 3))
+    if not 0.8 <= -floor_y <= 2.2:
+        print(f"floor estimate {-floor_y:.2f} m below the camera is implausible; using 1.5 m", flush=True)
+        floor_y = -1.5
     A = np.eye(4)
     A[:3, :3] = R
     A[1, 3] = -floor_y
