@@ -127,7 +127,7 @@ cd backend
 .venv\Scripts\python -m uv venv --python 3.10 .venv-splat
 .venv\Scripts\python -m uv pip install --python .venv-splat\Scripts\python.exe torch==2.4.1 --index-url https://download.pytorch.org/whl/cu124
 .venv\Scripts\python -m uv pip install --python .venv-splat\Scripts\python.exe gsplat --index-url https://docs.gsplat.studio/whl/pt24cu124
-.venv\Scripts\python -m uv pip install --python .venv-splat\Scripts\python.exe "numpy<2" opencv-python-headless pycolmap
+.venv\Scripts\python -m uv pip install --python .venv-splat\Scripts\python.exe "numpy<2" opencv-python-headless pycolmap packaging setuptools
 ```
 Settings: `AIRDROP_SPLAT=0` disables, `AIRDROP_SPLAT_ITERS` (4000), `AIRDROP_SPLAT_MAX_SIDE` (640),
 `AIRDROP_SPLAT_MAX_GAUSSIANS` (450000). Self-test: `python splat/make_synthetic.py work && python splat/train_splat.py work`.
