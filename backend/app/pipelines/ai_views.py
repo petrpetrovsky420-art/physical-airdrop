@@ -171,23 +171,43 @@ def close_cracks(rgb: np.ndarray, depth: np.ndarray, hit: np.ndarray):
 # ---------------------------------------------------------------------------------------------
 # Inpainting
 # ---------------------------------------------------------------------------------------------
+# GPUs whose fp16 Stable Diffusion output turns into NaN (black images): Turing chips without tensor
+# cores (TU116/TU117: GTX 16xx, T400/T600/T1000, MX450). They need full precision.
+_FP16_BROKEN = ("GTX 16", "T400", "T600", "T1000", "MX450", "MX550")
+
+
 class Inpainter:
     def __init__(self, progress: ProgressFn) -> None:
         self.fake = os.environ.get("AIRDROP_AI_FAKE") == "1"
         self.name = "OpenCV inpainting (fake AI, test mode)"
         self.pipe = None
+        self.failures = 0
+        self.progress = progress
         if self.fake:
             return
         import torch
-        from diffusers import StableDiffusionInpaintPipeline
 
         self.torch = torch
-        dev = "cuda" if torch.cuda.is_available() else "cpu"
-        dtype = torch.float16 if dev == "cuda" else torch.float32
+        self.dev = "cuda" if torch.cuda.is_available() else "cpu"
+        prec = os.environ.get("AIRDROP_AI_PRECISION", "auto")
+        if prec == "auto":
+            gpu = torch.cuda.get_device_name(0) if self.dev == "cuda" else ""
+            prec = "fp32" if (self.dev != "cuda" or any(k in gpu for k in _FP16_BROKEN)) else "fp16"
+        self._load(prec)
+
+    def _load(self, prec: str) -> None:
+        torch = self.torch
+        from diffusers import DPMSolverMultistepScheduler, StableDiffusionInpaintPipeline
+
+        self.close()
+        self.prec = prec
+        dtype = torch.float16 if prec == "fp16" else torch.float32
         last: Exception | None = None
+        pipe = None
         for mid in [m for m in INPAINT_MODELS if m]:
-            progress(9, f"Loading AI inpainting model {mid} (first run downloads ~2 GB)")
-            for variant in ("fp16", None) if dev == "cuda" else (None,):
+            self.progress(9, f"Loading AI inpainting model {mid} ({prec}; first run downloads ~2 GB)")
+            # The fp16 files are also fine for fp32 (upcast on load), so nothing is downloaded twice.
+            for variant in ("fp16", None):
                 try:
                     pipe = StableDiffusionInpaintPipeline.from_pretrained(
                         mid, torch_dtype=dtype, variant=variant, safety_checker=None, requires_safety_checker=False)
@@ -195,34 +215,59 @@ class Inpainter:
                 except Exception as exc:  # noqa: BLE001 - try the next variant / model
                     last, pipe = exc, None
             if pipe is not None:
-                self.name = mid
+                self.name = f"{mid} ({prec})"
                 break
-        else:
+        if pipe is None:
             raise RuntimeError(f"No inpainting model could be loaded: {last}")
-        if dev == "cuda":
-            # 4 GB card: keep only the active sub-model on the GPU, slice attention, tile the VAE.
-            pipe.enable_model_cpu_offload()
+        # DPM-Solver++ gives in ~20 steps what the default scheduler needs ~30-50 for.
+        pipe.scheduler = DPMSolverMultistepScheduler.from_config(pipe.scheduler.config, use_karras_sigmas=True)
+        if self.dev == "cuda":
+            if prec == "fp16":
+                # 4 GB card: keep only the active sub-model on the GPU.
+                pipe.enable_model_cpu_offload()
+            else:
+                # fp32 UNet (3.4 GB) does not fit next to Windows on a 4 GB card: stream it layer by layer.
+                pipe.enable_sequential_cpu_offload()
             pipe.enable_attention_slicing()
             if hasattr(pipe, "enable_vae_slicing"):
                 pipe.enable_vae_slicing()
             else:  # diffusers >= 0.4x moved it to the VAE
                 pipe.vae.enable_slicing()
         else:
-            pipe = pipe.to(dev)
+            pipe = pipe.to(self.dev)
         pipe.set_progress_bar_config(disable=True)
         self.pipe = pipe
+
+    def _run(self, rgb: np.ndarray, mask: np.ndarray, prompt: str, seed: int, steps: int) -> np.ndarray | None:
+        H, W = rgb.shape[:2]
+        from PIL import Image
+
+        gen = self.torch.Generator("cpu").manual_seed(seed)
+        out = self.pipe(prompt=prompt, negative_prompt=NEGATIVE_PROMPT, image=Image.fromarray(rgb),
+                        mask_image=Image.fromarray(mask.astype(np.uint8) * 255), height=H, width=W,
+                        num_inference_steps=steps, guidance_scale=7.0, generator=gen, output_type="np").images[0]
+        out = np.asarray(out, dtype=np.float32)
+        # NaN (fp16 overflow) or an all-black painted area means the model failed.
+        if not np.isfinite(out).all() or float(out[mask].max(initial=0.0)) < 0.02:
+            return None
+        img = (np.clip(out, 0, 1) * 255).round().astype(np.uint8)
+        if img.shape[:2] != (H, W):
+            img = cv2.resize(img, (W, H), interpolation=cv2.INTER_LANCZOS4)
+        return img
 
     def __call__(self, rgb: np.ndarray, mask: np.ndarray, prompt: str, seed: int, steps: int) -> np.ndarray:
         if self.fake:
             return cv2.inpaint(rgb, mask.astype(np.uint8) * 255, 9, cv2.INPAINT_TELEA)
-        from PIL import Image
-
-        H, W = rgb.shape[:2]
-        gen = self.torch.Generator("cpu").manual_seed(seed)
-        out = self.pipe(prompt=prompt, negative_prompt=NEGATIVE_PROMPT, image=Image.fromarray(rgb),
-                        mask_image=Image.fromarray(mask.astype(np.uint8) * 255), height=H, width=W,
-                        num_inference_steps=steps, guidance_scale=7.0, generator=gen).images[0]
-        return np.asarray(out.convert("RGB").resize((W, H), Image.Resampling.LANCZOS), dtype=np.uint8)
+        img = self._run(rgb, mask, prompt, seed, steps)
+        if img is None and self.prec == "fp16":
+            log.warning("fp16 inpainting produced NaN/black output; switching to fp32")
+            self._load("fp32")
+            img = self._run(rgb, mask, prompt, seed, steps)
+        if img is None:  # never leave black holes: fall back to classic inpainting for this view
+            self.failures += 1
+            log.warning("AI inpainting failed for this view; using OpenCV inpainting")
+            img = cv2.inpaint(rgb, mask.astype(np.uint8) * 255, 9, cv2.INPAINT_TELEA)
+        return img
 
     def close(self) -> None:
         if self.pipe is not None:
@@ -245,7 +290,7 @@ def align_depth(pred: np.ndarray, ref: np.ndarray, known: np.ndarray) -> np.ndar
 # ---------------------------------------------------------------------------------------------
 def run_ai_photo(image_path: Path, out_path: Path, progress: ProgressFn, prompt: str | None = None) -> ReconstructionResult:
     prompt = prompt or os.environ.get("AIRDROP_AI_PROMPT") or DEFAULT_PROMPT
-    steps = int(os.environ.get("AIRDROP_AI_STEPS", "30"))
+    steps = int(os.environ.get("AIRDROP_AI_STEPS", "20"))
     progress(2, "Loading image")
     rgb0, hfov = load_image(image_path, settings.photo_max_side)
     H, W = (rgb0.shape[0] // 8) * 8, (rgb0.shape[1] // 8) * 8  # Stable Diffusion needs multiples of 8
@@ -304,6 +349,8 @@ def run_ai_photo(image_path: Path, out_path: Path, progress: ProgressFn, prompt:
         cv2.imwrite(str(live_dir / f"{i + 1:02d}_{view.name}.jpg"), cv2.cvtColor(img, cv2.COLOR_RGB2BGR),
                     [cv2.IMWRITE_JPEG_QUALITY, 90])
     inpaint.close()
+    if inpaint.failures:
+        warnings.append(f"AI inpainting failed in {inpaint.failures} view(s); those holes were filled by simple smearing.")
 
     views_jpg = out_path.with_name(f"{out_path.stem}_views.jpg")
     _contact_sheet(sheet, views_jpg)
