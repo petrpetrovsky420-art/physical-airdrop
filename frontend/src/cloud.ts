@@ -14,6 +14,11 @@ export interface CloudUniforms {
   uSphereSize: THREE.IUniform<number>;
   uModelScale: THREE.IUniform<number>;
   uViewportHeight: THREE.IUniform<number>;
+  uFlat: THREE.IUniform<number>;
+  uFlatDepth: THREE.IUniform<number>;
+  uCamPos: THREE.IUniform<THREE.Vector3>;
+  uRevealRadius: THREE.IUniform<number>;
+  uNeon: THREE.IUniform<number>;
 }
 
 /** A reconstructed scene rendered as GPU particles with the AirDrop transition shader. */
@@ -25,6 +30,8 @@ export class AirdropCloud {
   readonly center: THREE.Vector3;
   /** 'camera': scene origin is where the photo/video camera stood (walk-in scenes); 'center': object in the middle. */
   anchor: 'camera' | 'center' = 'center';
+  /** Height of the original photo camera above the floor (m), when known: enables the photo card preview. */
+  cameraHeight: number | null = null;
 
   constructor(geometry: THREE.BufferGeometry, pointSize: number) {
     const n = geometry.getAttribute('position').count;
@@ -58,13 +65,18 @@ export class AirdropCloud {
       uTransition: { value: 1 },
       uTime: { value: 0 },
       uHand: { value: new THREE.Vector3() },
-      uSphereRadius: { value: 0.035 },
+      uSphereRadius: { value: 0.03 },
       uFloorY: { value: 0 },
       uArc: { value: 1 },
-      uPointSize: { value: 1 }, // multiplier on the per-point aSize
+      uPointSize: { value: 1.2 }, // multiplier on the per-point aSize (>1 closes gaps between splats)
       uSphereSize: { value: 0.0022 },
       uModelScale: { value: 1 },
       uViewportHeight: { value: 1000 },
+      uFlat: { value: 0 },
+      uFlatDepth: { value: 1 },
+      uCamPos: { value: new THREE.Vector3() },
+      uRevealRadius: { value: 4 },
+      uNeon: { value: 0.15 },
     };
     const material = new THREE.ShaderMaterial({
       uniforms: this.uniforms,

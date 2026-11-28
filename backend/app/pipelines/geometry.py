@@ -122,7 +122,7 @@ def fit_floor_plane(points: np.ndarray, rng: np.random.Generator, iters: int = 2
     return best
 
 
-def align_to_floor(points: np.ndarray, seed: int = 0, anchor: str = "center") -> tuple[np.ndarray, bool]:
+def align_to_floor(points: np.ndarray, seed: int = 0, anchor: str = "center", return_camera: bool = False):
     """Rotate/translate a three-frame cloud so the floor is y=0.
 
     anchor="center": the scene's footprint is centred on x=z=0 (objects you look at from outside).
@@ -130,7 +130,7 @@ def align_to_floor(points: np.ndarray, seed: int = 0, anchor: str = "center") ->
     so dropping the scene puts the user exactly where the photo was taken: "stepping into the photo".
 
     If a floor plane is found it is levelled; otherwise the 2nd-percentile height is used as floor.
-    Returns (aligned points, floor_plane_found).
+    Returns (aligned points, floor_plane_found), plus the aligned camera position if return_camera.
     """
     rng = np.random.default_rng(seed)
     pts = points.astype(np.float64)
@@ -144,6 +144,7 @@ def align_to_floor(points: np.ndarray, seed: int = 0, anchor: str = "center") ->
         cam = R @ cam
     floor_y = np.percentile(pts[:, 1], 2)
     pts[:, 1] -= floor_y
+    cam[1] -= floor_y
     if anchor == "camera":
         centre = cam[[0, 2]]
     else:
@@ -152,6 +153,10 @@ def align_to_floor(points: np.ndarray, seed: int = 0, anchor: str = "center") ->
         centre = (lo + hi) / 2.0
     pts[:, 0] -= centre[0]
     pts[:, 2] -= centre[1]
+    cam[0] -= centre[0]
+    cam[2] -= centre[1]
+    if return_camera:
+        return pts.astype(np.float32), found, cam.astype(np.float32)
     return pts.astype(np.float32), found
 
 

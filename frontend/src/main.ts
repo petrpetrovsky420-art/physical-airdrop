@@ -107,6 +107,7 @@ async function runLocal(mode: Mode, file: File | null): Promise<void> {
     const r = await reconstructPhotoLocally(file!, setProgress, params.has('mockdepth'));
     cloud = new AirdropCloud(r.geometry, r.pointSize);
     cloud.anchor = 'camera';
+    cloud.cameraHeight = r.cameraHeight;
     showReady(`${r.numPoints.toLocaleString()} points · ${r.method} · ${r.seconds}s on phone`, r.warnings);
   } catch (err) {
     console.error(err);
@@ -140,6 +141,7 @@ async function runJob(mode: Mode, file: File | null): Promise<void> {
     cloud = await AirdropCloud.load(api(done.url!), done.result!.point_size, (f) => setProgress(f * 100, 'Downloading .ply'));
     const r = done.result!;
     cloud.anchor = r.anchor === 'camera' ? 'camera' : 'center';
+    cloud.cameraHeight = typeof r.camera_height === 'number' ? r.camera_height : null;
     showReady(`${r.num_points.toLocaleString()} points · ${r.method} · ${r.seconds}s on PC`, r.warnings);
   } catch (err) {
     currentJob = null;
@@ -179,8 +181,8 @@ window.addEventListener('pagehide', () => void XRBackend.endActive());
 const hudCallbacks = {
   status(state: AirdropState, hint: string) {
     const labels: Record<AirdropState, string> = {
-      preview: 'Miniature', grabbing: 'Grabbing', grabbed: 'Holding', ungrabbing: 'Miniature',
-      dropping: 'Dropping', placed: 'Placed 1:1',
+      preview: 'Preview', grabbing: 'Grabbing', grabbed: 'Holding', ungrabbing: 'Preview',
+      throwing: 'Throwing', dropping: 'Dropping', placed: 'Placed 1:1',
     };
     $('hud-status').textContent = labels[state];
     $('hint').textContent = hint;

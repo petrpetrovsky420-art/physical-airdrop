@@ -76,7 +76,7 @@ def run_photo(image_path: Path, out_path: Path, progress: ProgressFn) -> Reconst
 
     progress(85, "Levelling scene onto the floor")
     # Anchor at the original camera: dropping the scene puts you where the photo was taken.
-    pts, floor_found = align_to_floor(pts, anchor="camera")
+    pts, floor_found, cam_pos = align_to_floor(pts, anchor="camera", return_camera=True)
     n_total = len(pts)
     if n_total > settings.max_points:
         idx = np.random.default_rng(0).choice(n_total, settings.max_points, replace=False)
@@ -94,5 +94,6 @@ def run_photo(image_path: Path, out_path: Path, progress: ProgressFn) -> Reconst
         out_path, len(pts), point_size, method=f"photo: {estimator.name}", warnings=warnings,
         extra={"hfov_deg": round(hfov, 1), "image_size": [w, h], "median_depth_m": round(median_depth, 2),
                "floor_plane_found": floor_found, "neural_depth": estimator.neural,
-               "visible_points": n_visible, "filled_points": n_total - n_visible, "anchor": "camera"},
+               "visible_points": n_visible, "filled_points": n_total - n_visible, "anchor": "camera",
+               "camera_height": round(float(cam_pos[1]), 3)},
     )

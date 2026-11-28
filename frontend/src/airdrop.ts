@@ -3,9 +3,12 @@ import type { ARBackend } from './backend-types';
 import type { AirdropCloud } from './cloud';
 import { HandTracker, PinchClassifier, type HandSample, type PinchState } from './hand';
 
-export type AirdropState = 'preview' | 'grabbing' | 'grabbed' | 'ungrabbing' | 'dropping' | 'placed';
+export type AirdropState = 'preview' | 'grabbing' | 'grabbed' | 'ungrabbing' | 'throwing' | 'dropping' | 'placed';
 
-export const DROP_DURATION = 1.5; // seconds, spec
+export const DROP_DURATION = 1.8; // seconds: the scene grows outwards from the landing point
+const THROW_DURATION = 0.4; // particle cluster flies from the hand to the floor
+const CARD_WIDTH = 0.16; // floating photo card width (m)
+const CARD_DEPTH = 1.0; // photo plane distance used to build the card (model metres)
 const GRAB_DURATION = 0.45;
 const HAND_DISTANCE = 0.35; // assumed distance of the hand in front of the camera (m)
 const MINIATURE_SIZE = 0.09; // miniature bounding radius (m)
@@ -44,6 +47,9 @@ export class AirdropExperience {
   private lastHudKey = '';
   private returnToPreview = false;
   private needsPlacement = true;
+  private readonly throwFrom = new THREE.Vector3();
+  private readonly throwTo = new THREE.Vector3();
+  private throwYaw = 0;
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -145,7 +151,7 @@ export class AirdropExperience {
     this.cursor.position.copy(this.handWorld);
 
     const floor = this.backend.floorHit;
-    this.reticle.visible = !!floor && this.state !== 'dropping';
+    this.reticle.visible = !!floor && this.state !== 'dropping' && this.state !== 'throwing' && this.state !== 'placed';
     if (floor) this.reticle.position.copy(floor);
     this.reticle.material.color.set(this.state === 'grabbed' ? 0x00ff88 : 0x19e3ff);
     this.reticle.material.opacity = 0.6 + 0.3 * Math.sin(t * 5);
@@ -179,11 +185,16 @@ export class AirdropExperience {
         u.uHand.value.copy(this.handWorld);
         const handOpen = pinchState === 'open';
         const released = this.buttonReleased || (handOpen && !this.buttonHeld);
-        if (released && floor) this.startDrop(floor, cam);
-        else if (this.buttonReleased && !floor) {
-          this.state = 'ungrabbing';
-          this.enterPreview();
-        }
+        if (released) this.startThrow(cam, floor);
+        break;
+      }
+      case 'throwing': {
+        // Arc from the hand down to the landing spot.
+        const k = Math.min(1, (t - this.animStart) / THROW_DURATION);
+        const e = k * (2 - k);
+        u.uHand.value.lerpVectors(this.throwFrom, this.throwTo, e);
+        u.uHand.value.y += Math.sin(Math.PI * k) * 0.25;
+        if (k >= 1) this.startDrop(this.throwTo, this.throwYaw);
         break;
       }
       case 'ungrabbing': {
@@ -227,10 +238,24 @@ export class AirdropExperience {
       u.uTransition.value = 1;
     }
     u.uArc.value = 0;
-    const s = MINIATURE_SIZE / this.cloud.radius;
-    this.holder.scale.setScalar(s);
-    u.uModelScale.value = s;
-    this.cloud.points.position.copy(this.cloud.center).multiplyScalar(-1);
+    const h = this.cloud.cameraHeight;
+    if (this.cloud.anchor === 'camera' && h !== null) {
+      // Photo card: the scene squashed back into its photo, floating in front of you.
+      const camPos = new THREE.Vector3(0, h, 0);
+      u.uFlat.value = 1;
+      u.uFlatDepth.value = CARD_DEPTH;
+      u.uCamPos.value.copy(camPos);
+      const s = CARD_WIDTH / (2 * CARD_DEPTH * Math.tan((33 * Math.PI) / 180));
+      this.holder.scale.setScalar(s);
+      u.uModelScale.value = s;
+      this.cloud.points.position.set(0, -h, CARD_DEPTH);
+    } else {
+      u.uFlat.value = 0;
+      const s = MINIATURE_SIZE / this.cloud.radius;
+      this.holder.scale.setScalar(s);
+      u.uModelScale.value = s;
+      this.cloud.points.position.copy(this.cloud.center).multiplyScalar(-1);
+    }
     this.needsPlacement = true;
     this.hud.placed(false);
   }
@@ -246,8 +271,9 @@ export class AirdropExperience {
     fwd.y = 0;
     if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1);
     fwd.normalize();
-    this.holder.position.copy(this.tmpV).addScaledVector(fwd, 0.55);
-    this.holder.position.y -= 0.15;
+    const card = this.cloud.uniforms.uFlat.value > 0.5;
+    this.holder.position.copy(this.tmpV).addScaledVector(fwd, card ? 0.5 : 0.55);
+    this.holder.position.y -= card ? 0.08 : 0.15;
     // Front of the scene (+Z, the side the photo was taken from) faces the user.
     this.holder.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(-fwd.x, -fwd.z));
     this.needsPlacement = false;
@@ -264,19 +290,44 @@ export class AirdropExperience {
     navigator.vibrate?.(30);
   }
 
-  private startDrop(floor: THREE.Vector3, cam: THREE.Camera): void {
-    const u = this.cloud.uniforms;
-    // Re-anchor the scene at 1:1 on the floor, its front (+Z) facing the user. All points are still
-    // inside the hand sphere (uTransition = 0), so the jump is invisible.
+  /**
+   * Let go: the particle cluster flies from the hand to the floor just in front of you. For photo
+   * scenes the landing spot is where the photo was taken, so you end up standing inside the scene.
+   */
+  private startThrow(cam: THREE.Camera, floor: THREE.Vector3 | null): void {
+    cam.updateMatrixWorld();
     const camPos = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld);
-    this.holder.position.copy(floor);
-    this.holder.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(camPos.x - floor.x, camPos.z - floor.z));
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion().setFromRotationMatrix(cam.matrixWorld));
+    fwd.y = 0;
+    if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1);
+    fwd.normalize();
+    const floorY = floor ? floor.y : camPos.y - 1.4;
+    const ahead = this.cloud.anchor === 'camera' ? 0.35 : this.cloud.radius + 0.6;
+    this.throwTo.copy(camPos).addScaledVector(fwd, ahead);
+    this.throwTo.y = floorY;
+    this.throwFrom.copy(this.handWorld);
+    // Front of the scene (+Z) faces back towards the user.
+    this.throwYaw = Math.atan2(-fwd.x, -fwd.z);
+    this.cloud.uniforms.uArc.value = 0;
+    this.animStart = this.elapsed();
+    this.state = 'throwing';
+    navigator.vibrate?.(15);
+  }
+
+  private startDrop(landing: THREE.Vector3, yaw: number): void {
+    const u = this.cloud.uniforms;
+    // Re-anchor the scene at 1:1 on the floor. All points are still inside the cluster
+    // (uTransition = 0), so the jump is invisible.
+    this.holder.position.copy(landing);
+    this.holder.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
     this.holder.scale.setScalar(1);
     this.cloud.points.position.set(0, 0, 0);
+    u.uFlat.value = 0;
     u.uModelScale.value = 1;
-    u.uFloorY.value = floor.y;
+    u.uFloorY.value = landing.y;
     u.uArc.value = 1;
-    u.uHand.value.copy(this.handWorld);
+    u.uHand.value.copy(landing);
+    u.uRevealRadius.value = Math.max(2, Math.min(this.cloud.radius * 1.5, 8));
     u.uTransition.value = 0;
     this.animStart = this.elapsed();
     this.state = 'dropping';
@@ -285,13 +336,16 @@ export class AirdropExperience {
 
   private updateHud(hasFloor: boolean): void {
     const hints: Record<AirdropState, string> = {
-      preview: 'Walk around the miniature. To grab it, pinch thumb + index finger in front of the camera, or hold the button.',
+      preview: this.cloud.uniforms.uFlat.value > 0.5
+        ? 'Pinch the photo (thumb + index finger in front of the camera) or hold the button to pull it out.'
+        : 'Walk around the miniature. To grab it, pinch thumb + index finger in front of the camera, or hold the button.',
       grabbing: 'Grabbing…',
-      grabbed: hasFloor ? 'Open your hand (or let go of the button) to drop it here.' : 'Point the phone at the floor.',
+      grabbed: 'Open your hand (or let go of the button) to throw it onto the floor in front of you.',
       ungrabbing: '',
+      throwing: '',
       dropping: 'Expanding to life size…',
       placed: this.cloud.anchor === 'camera'
-        ? 'Walk to the spot where you dropped it: that is where the photo was taken. Step in and look around.'
+        ? 'You are standing where the photo was taken. Look around and walk in. Pinch to pick it up again.'
         : 'Walk around and inside it. Pinch again (or tap Pick up again) to grab it back.',
     };
     const key = `${this.state}|${hasFloor}`;

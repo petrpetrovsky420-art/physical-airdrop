@@ -177,6 +177,7 @@ look, WASD to move). Add `&debug` to expose `window.__airdrop`.
   and feeds those frames to MediaPipe; where Chrome doesn't grant it, a parallel `getUserMedia`
   is tried, and if that fails too the **Hold to Grab** button is the way to interact.
 - **Hand depth is assumed** (~35 cm in front of the camera); MediaPipe gives 2D image position only.
+- **Photo card + throw:** photo scenes start as a floating photo card; pinch pulls it out as a particle cluster in its own colours, opening the hand throws it to the floor in front of you and the scene grows outwards from there, with you standing where the photo was taken.
 - **Single-photo scenes are 2.5D:** you see the front surface of what the camera saw; walking
   behind objects shows holes. Video mode fills in more geometry.
 - **Metric scale** comes from the depth model (indoor model by default). Expect roughly correct,

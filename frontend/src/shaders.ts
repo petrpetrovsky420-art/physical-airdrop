@@ -1,6 +1,6 @@
 // GLSL for the "Physical AirDrop" particle transition.
 //
-// uTransition: 0.0 = tight, swirling neon particle sphere around uHand (world space)
+// uTransition: 0.0 = tight, swirling particle cluster around uHand (world space)
 //              1.0 = every point at its true reconstructed position (modelMatrix * position)
 // Each point follows a quadratic Bezier hand -> floor (below its target) -> target, so the burst
 // first spreads across the floor plane and then rises into the scene. Easing is ease-out cubic
@@ -75,6 +75,11 @@ uniform float uPointSize;
 uniform float uSphereSize;
 uniform float uModelScale;
 uniform float uViewportHeight;
+uniform float uFlat;        // 1 = scene squashed into the flat photo it came from (the "card")
+uniform float uFlatDepth;   // distance of that photo plane from the camera (model units)
+uniform vec3 uCamPos;       // original photo camera in model space
+uniform float uRevealRadius; // drop: radius (m) of the wave that grows the scene out of the landing point
+uniform float uNeon;        // 0 = particles keep the photo's colours, 1 = neon green cluster
 
 attribute vec3 aColor;
 attribute vec3 aSphere;
@@ -89,13 +94,27 @@ ${noise}
 mat3 rotY(float a) { float c = cos(a), s = sin(a); return mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c); }
 
 void main() {
-  vec3 target = (modelMatrix * vec4(position, 1.0)).xyz;
+  // Photo card: perspective-project each point back onto a plane in front of the photo camera.
+  vec3 p = position;
+  float flatScale = 1.0;
+  if (uFlat > 0.0) {
+    vec3 rel = position - uCamPos;
+    float dz = max(-rel.z, 0.3);
+    vec3 flatP = uCamPos + vec3(rel.xy * (uFlatDepth / dz), -uFlatDepth);
+    p = mix(position, flatP, uFlat);
+    flatScale = mix(1.0, uFlatDepth / dz, uFlat);
+  }
+  vec3 target = (modelMatrix * vec4(p, 1.0)).xyz;
   vec3 world = target;
   float e = 1.0;
 
   if (uTransition < 0.9999) {
-    // Per-point stagger, then ease-out cubic.
-    float d = clamp((uTransition - aRand * 0.25) / 0.75, 0.0, 1.0);
+    // Drop (uArc = 1): the scene grows outwards from the landing point (uHand) in a wave.
+    // Grab (uArc = 0): short random stagger. Then ease-out cubic.
+    float dist = clamp(length(target.xz - uHand.xz) / uRevealRadius, 0.0, 1.0);
+    float delay = mix(aRand * 0.25, dist * 0.55 + aRand * 0.1, uArc);
+    float span = mix(0.75, 0.35, uArc);
+    float d = clamp((uTransition - delay) / span, 0.0, 1.0);
     e = 1.0 - pow(1.0 - d, 3.0);
 
     // Swirling curl-noise sphere around the hand.
@@ -116,13 +135,15 @@ void main() {
   vec4 mv = viewMatrix * vec4(world, 1.0);
   gl_Position = projectionMatrix * mv;
 
-  float sizeWorld = mix(uSphereSize, aSize * uPointSize * uModelScale, e) * (1.0 + 0.6 * sin(3.14159 * e));
+  float sizeWorld = mix(uSphereSize, aSize * flatScale * uPointSize * uModelScale, e) * (1.0 + 0.6 * sin(3.14159 * e));
   gl_PointSize = clamp(sizeWorld * projectionMatrix[1][1] * 0.5 * uViewportHeight / max(-mv.z, 0.01), 1.0, 64.0);
 
-  vec3 neon = vec3(0.0, 1.0, 0.533);
+  // In flight the particles keep the photo's own colours (slightly brightened, optional neon tint).
+  vec3 neon = vec3(0.0, 1.0, 0.533) * (1.2 + 0.4 * aRand);
+  vec3 cluster = mix(min(aColor * 1.15 + 0.03, vec3(1.0)), neon, uNeon);
   float c = smoothstep(0.55, 1.0, e);
-  vColor = mix(neon * (1.2 + 0.4 * aRand), aColor, c);
-  vGlow = 1.0 - c;
+  vColor = mix(cluster, aColor, c);
+  vGlow = (1.0 - c) * 0.6;
 }
 `;
 

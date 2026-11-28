@@ -10,6 +10,8 @@ export interface LocalResult {
   geometry: THREE.BufferGeometry;
   numPoints: number;
   pointSize: number;
+  /** Height of the original camera above the floor (m); the camera is at x=z=0. */
+  cameraHeight: number;
   method: string;
   warnings: string[];
   seconds: number;
@@ -161,6 +163,7 @@ export async function reconstructPhotoLocally(file: File, progress: Progress, mo
     geometry: g,
     numPoints: n,
     pointSize: 0.01,
+    cameraHeight: -floorY,
     method: `photo: ${depth.model}`,
     warnings,
     seconds: Math.round((performance.now() - t0) / 100) / 10,
