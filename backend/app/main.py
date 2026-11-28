@@ -22,6 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from .config import settings
 from .device import detect_device
 from .jobs import JobManager
+from .pipelines.ai_views import run_ai_photo
 from .pipelines.demo import run_demo
 from .pipelines.photo import run_photo
 from .pipelines.video import run_video
@@ -29,7 +30,7 @@ from .pipelines.video import run_video
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("airdrop")
 
-Mode = Literal["photo", "video", "demo"]
+Mode = Literal["photo", "video", "demo", "ai"]
 jobs = JobManager()
 
 
@@ -77,7 +78,7 @@ _VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".avi", ".mkv", ".3gp"}
 
 @app.post("/api/reconstruct")
 async def reconstruct(mode: Mode = Form("photo"), file: UploadFile | None = File(None)) -> dict:
-    """multipart/form-data: ``mode`` = photo | video | demo, ``file`` = image or video (not needed for demo)."""
+    """multipart/form-data: ``mode`` = photo | video | demo | ai (photo + AI-invented views), ``file`` = image or video (not needed for demo)."""
     job = jobs.create(mode)
     out_path = settings.outputs_dir / f"{job.id}.ply"
 
@@ -88,7 +89,7 @@ async def reconstruct(mode: Mode = Form("photo"), file: UploadFile | None = File
     if file is None or not file.filename:
         raise HTTPException(400, f"mode={mode} requires a file")
     ext = Path(file.filename).suffix.lower() or (".mp4" if mode == "video" else ".jpg")
-    allowed = _IMAGE_EXT if mode == "photo" else _VIDEO_EXT
+    allowed = _VIDEO_EXT if mode == "video" else _IMAGE_EXT
     if ext not in allowed:
         raise HTTPException(415, f"Unsupported {mode} file type '{ext}'")
     upload_path = settings.uploads_dir / f"{job.id}{ext}"
@@ -105,7 +106,7 @@ async def reconstruct(mode: Mode = Form("photo"), file: UploadFile | None = File
 
     if ext in {".heic", ".heif"}:
         _ensure_heif_support()
-    runner = run_photo if mode == "photo" else run_video
+    runner = {"photo": run_photo, "video": run_video, "ai": run_ai_photo}[mode]
     asyncio.create_task(jobs.run(job, lambda p: runner(upload_path, out_path, p)))
     return {"job_id": job.id}
 

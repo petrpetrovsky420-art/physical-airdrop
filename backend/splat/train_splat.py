@@ -172,7 +172,8 @@ def main(work: Path) -> None:
     depths = {n: np.load(work / f"depth_{Path(n).stem}.npy").astype(np.float32) for n in names}
     H, W = images[names[0]].shape[:2]
 
-    col = run_colmap(work, names)
+    # known_poses: the poses are exact (AI views rendered from known cameras), so skip COLMAP.
+    col = None if meta.get("known_poses") else run_colmap(work, names)
     if col is not None:
         w2c, K, sparse = col
         s = metric_scale(w2c, K, sparse, depths)
@@ -180,11 +181,12 @@ def main(work: Path) -> None:
             M[:3, 3] *= s
         method = f"COLMAP ({len(w2c)} views, scale {s:.3f})"
     else:
-        progress(15, "COLMAP failed; using the backend's camera poses")
+        if not meta.get("known_poses"):
+            progress(15, "COLMAP failed; using the backend's camera poses")
         pnp = np.load(work / "pnp_poses.npy")
         w2c = {n: np.linalg.inv(pnp[i]) for i, n in enumerate(names) if np.isfinite(pnp[i]).all()}
         K = np.array([[meta["fx"], 0, meta["cx"]], [0, meta["fy"], meta["cy"]], [0, 0, 1]], dtype=np.float64)
-        method = f"PnP poses ({len(w2c)} views)"
+        method = f"{'known' if meta.get('known_poses') else 'PnP'} poses ({len(w2c)} views)"
     if len(w2c) < 2:
         raise RuntimeError("Fewer than 2 registered views")
     used = [n for n in names if n in w2c]
@@ -299,10 +301,15 @@ def main(work: Path) -> None:
     win = _gauss_window(device=dev)
     max_gauss = int(meta.get("max_gaussians", 220_000))
     rng = np.random.default_rng(0)
+    wts = meta.get("weights")  # optional per-frame sampling weights (e.g. the real photo above AI views)
+    p_view = None
+    if wts and len(wts) == len(names):
+        w_used = np.array([float(wts[names.index(n)]) for n in used])
+        p_view = w_used / w_used.sum()
 
     progress(25, f"Training Gaussian splats ({len(used)} views, {N:,} initial)")
     for step in range(iters):
-        i = int(rng.integers(len(used)))
+        i = int(rng.choice(len(used), p=p_view)) if p_view is not None else int(rng.integers(len(used)))
         bg = torch.rand(1, 3, device=dev)
         colors = torch.cat([params["sh0"], params["shN"]], 1)
         renders, _, info = rasterization(

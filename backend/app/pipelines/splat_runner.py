@@ -35,7 +35,8 @@ def splat_python() -> Path | None:
 
 
 def train_splats(work: Path, frames: list[np.ndarray], depths: list[np.ndarray], poses: list[np.ndarray | None],
-                 K: Intrinsics, progress: ProgressFn, lo: float, hi: float) -> dict | None:
+                 K: Intrinsics, progress: ProgressFn, lo: float, hi: float,
+                 meta_extra: dict | None = None) -> dict | None:
     """Returns the trainer's result.json (plus paths) or None when splats are unavailable/failed."""
     py = splat_python()
     if py is None:
@@ -49,7 +50,7 @@ def train_splats(work: Path, frames: list[np.ndarray], depths: list[np.ndarray],
     (work / "meta.json").write_text(json.dumps({
         "fx": K.fx, "fy": K.fy, "cx": K.cx, "cy": K.cy, "width": w, "height": h,
         "iterations": settings.splat_iterations, "max_side": settings.splat_max_side,
-        "max_points": settings.max_points, "max_gaussians": settings.splat_max_gaussians}))
+        "max_points": settings.max_points, "max_gaussians": settings.splat_max_gaussians, **(meta_extra or {})}))
     cmd = [str(py), str(SCRIPT), str(work)]
     log.info("splat trainer: %s", " ".join(cmd))
     tail: list[str] = []

@@ -134,3 +134,13 @@ def test_scenes_lists_finished_jobs(client):
     scenes = client.get("/api/scenes").json()
     assert scenes and scenes[0]["url"].endswith(f"{job_id}.ply")
     assert scenes[0]["result"]["num_points"] > 0
+
+
+def test_ai_views_mode(client, monkeypatch):
+    """Photo + AI views (OpenCV stands in for Stable Diffusion): new cameras paint hidden areas."""
+    monkeypatch.setenv("AIRDROP_AI_FAKE", "1")
+    monkeypatch.setenv("AIRDROP_AI_VIEWS", "3")
+    ok, buf = cv2.imencode(".jpg", synthetic_scene_image())
+    snap = run_job(client, "ai", files={"file": ("test.jpg", buf.tobytes(), "image/jpeg")})
+    assert snap["result"]["ai_views"] == 3
+    assert (Path(_TMP) / "outputs" / Path(snap["result"]["views_preview"]).name).exists()

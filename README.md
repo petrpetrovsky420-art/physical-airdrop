@@ -209,3 +209,15 @@ look, WASD to move). Add `&debug` to expose `window.__airdrop`.
 - **Preview mode** (no ARCore) only tracks rotation via the gyroscope, not walking.
 - Without PyTorch (or offline before the first model download) photo/video use a crude
   heuristic depth and the phone shows a warning. Demo mode always works.
+
+## AI views from one photo (experimental)
+
+`mode=ai` (or `backend\.venv\Scripts\python backend\scripts\ai_photo.py photo.jpg`) turns a single
+photo into a scene you can look around in. It is built for a 4 GB GPU: the photo's metric depth gives a
+point cloud, a path of ~18 new cameras (step back, orbit, pan, up/down) renders it, Stable Diffusion 1.5
+inpainting paints the holes (areas hidden behind objects or outside the frame), the painted pixels get
+depth and join the cloud, and finally all views train Gaussian splats with the known poses.
+Everything not visible in the original photo is invented by the AI; the photo's own pixels are kept.
+A contact sheet of the AI views is saved as `data/outputs/<id>_views.jpg`.
+Needs `pip install diffusers accelerate` in the backend venv (first run downloads ~2 GB of weights).
+Expect roughly 30-60 minutes on a T600.

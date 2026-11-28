@@ -7,3 +7,6 @@
 # Apple Silicon / CPU: the default PyPI wheel is fine (MPS is used automatically).
 torch>=2.3
 transformers>=4.45
+# AI views (mode "ai": one photo + Stable Diffusion inpainting of hidden areas -> splats)
+diffusers>=0.30
+accelerate>=0.30
