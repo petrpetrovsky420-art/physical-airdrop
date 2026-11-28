@@ -138,6 +138,7 @@ export class AirdropCloud {
     if (!res.ok) throw new Error(`splat download failed: ${res.status}`);
     let bytes = new Uint8Array(await res.arrayBuffer());
     if (bytes.byteLength > maxSplats * 32) bytes = bytes.slice(0, maxSplats * 32);
+    bytes = dropHugeSplats(bytes);
     const mesh = new SplatMesh({ fileBytes: bytes, fileType: SplatFileType.SPLAT, fileName: 'scene.splat' });
     await mesh.initialized;
     this.attachSplat(mesh);
@@ -167,4 +168,21 @@ export class AirdropCloud {
     this.points.geometry.dispose();
     this.points.material.dispose();
   }
+}
+
+/** Drop splats wider than MAX_SPLAT_M. A few huge Gaussians close to the camera (e.g. trained from
+ * failed/black image areas) cover the whole screen many times over and can crash a phone GPU. */
+const MAX_SPLAT_M = 0.6;
+function dropHugeSplats(bytes: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
+  const n = Math.floor(bytes.byteLength / 32);
+  const f = new Float32Array(bytes.buffer, bytes.byteOffset, n * 8); // 8 floats per 32-byte record
+  const out = new Uint8Array(n * 32);
+  let k = 0;
+  for (let i = 0; i < n; i++) {
+    const sx = f[i * 8 + 3], sy = f[i * 8 + 4], sz = f[i * 8 + 5];
+    if (Math.max(sx, sy, sz) > MAX_SPLAT_M || !Number.isFinite(sx + sy + sz)) continue;
+    out.set(bytes.subarray(i * 32, i * 32 + 32), k * 32);
+    k++;
+  }
+  return k === n ? bytes : out.slice(0, k * 32);
 }
