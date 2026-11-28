@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import type { ARBackend } from './backend-types';
 import type { AirdropCloud } from './cloud';
-import { HandTracker, PinchClassifier, type HandSample, type PinchState } from './hand';
 
 export type AirdropState = 'preview' | 'grabbing' | 'grabbed' | 'ungrabbing' | 'throwing' | 'dropping' | 'placed';
 
@@ -10,37 +9,34 @@ const THROW_DURATION = 0.4; // particle cluster flies from the hand to the floor
 const CARD_WIDTH = 0.16; // floating photo card width (m)
 const CARD_DEPTH = 1.0; // photo plane distance used to build the card (model metres)
 const GRAB_DURATION = 0.45;
-const HAND_DISTANCE = 0.35; // assumed distance of the hand in front of the camera (m)
+const HOLD_DISTANCE = 0.35; // where the particle cluster floats in front of the phone (m)
 const MINIATURE_SIZE = 0.09; // miniature bounding radius (m)
-const HAND_LOST_MS = 600;
 
 export interface HudCallbacks {
   status(state: AirdropState, hint: string): void;
-  hand(state: 'off' | 'loading' | 'searching' | 'tracking' | 'pinch', info?: string): void;
   placed(isPlaced: boolean): void;
 }
 
 /**
- * The Physical AirDrop interaction: miniature preview -> pinch/hold to grab (collapse into a neon
- * particle cluster on the hand) -> open hand/release over the floor -> 1.5 s burst into a 1:1 scene.
+ * The Physical AirDrop interaction, driven by the touch screen: photo card / miniature preview ->
+ * tap "Drop" (collapses into a particle cluster in front of the phone, which flies to the floor) ->
+ * the scene grows out of the landing spot at 1:1. One-finger drag rotates, pinch scales.
  */
 export class AirdropExperience {
   state: AirdropState = 'preview';
-  hand: HandTracker | null = null;
 
   private readonly holder = new THREE.Group();
   private readonly reticle: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
   private readonly cursor: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
-  private readonly pinch = new PinchClassifier(2);
-  private prevPinch: PinchState = 'neutral';
   private readonly handWorld = new THREE.Vector3();
-  private readonly handLocal = new THREE.Vector3(0, -0.12, -HAND_DISTANCE); // camera space
-  private lastHandSeen = 0;
+  private readonly handLocal = new THREE.Vector3(0, -0.08, -HOLD_DISTANCE); // camera space
+  private autoThrow = false;
+  /** Touch adjustments: extra yaw (rad) and scale factor on top of the automatic placement. */
+  private userYaw = 0;
+  private userScale = 1;
+  private baseScale = 1;
   private animStart = 0;
   private animFrom = 1;
-  private frame = 0;
-  private buttonHeld = false;
-  private buttonReleased = false;
   private readonly tmpV = new THREE.Vector3();
   private readonly tmpQ = new THREE.Quaternion();
   private readonly t0 = performance.now();
@@ -75,45 +71,58 @@ export class AirdropExperience {
     scene.add(this.cursor);
 
     this.enterPreview();
-    this.hud.hand('loading');
-    HandTracker.create()
-      .then((h) => {
-        this.hand = h;
-        this.hud.hand('searching', backend.handSourceInfo);
-      })
-      .catch((err) => {
-        console.warn('[hand] tracker failed to load', err);
-        this.hud.hand('off', 'hand model failed to load: use the button');
-      });
   }
 
   private elapsed(): number {
     return (performance.now() - this.t0) / 1000;
   }
 
-  // ---- input from the DOM overlay button -------------------------------------------------
-  buttonDown(): void {
-    this.buttonHeld = true;
-    this.buttonReleased = false;
-    if (this.state === 'preview' || this.state === 'placed') this.startGrab();
+  // ---- touch input -----------------------------------------------------------------------
+  /** Main button: drop the preview into the room, or pick the placed scene up again. */
+  primaryAction(): void {
+    if (this.state === 'preview') {
+      this.autoThrow = true;
+      this.startGrab();
+    } else if (this.state === 'placed') {
+      this.returnToPreview = true;
+      this.startGrab();
+    }
   }
 
-  buttonUp(): void {
-    if (!this.buttonHeld) return;
-    this.buttonHeld = false;
-    this.buttonReleased = true;
+  /** One-finger drag: turn the miniature / the placed scene around its vertical axis. */
+  rotateBy(rad: number): void {
+    if (this.state !== 'preview' && this.state !== 'placed') return;
+    if (this.isCard() && this.state === 'preview') return; // the card always faces you
+    this.userYaw += rad;
+    this.holder.rotateY(rad);
   }
 
-  /** Collapse the placed scene back into particles and return it to the floating miniature. */
-  pickUpAgain(): void {
-    if (this.state !== 'placed') return;
-    this.returnToPreview = true;
-    this.startGrab();
+  /** Two-finger pinch: scale the miniature / the placed scene (around its anchor point). */
+  scaleBy(f: number): void {
+    if (this.state !== 'preview' && this.state !== 'placed') return;
+    const min = this.state === 'placed' ? 0.02 : 0.3;
+    const max = this.state === 'placed' ? 3 : 6;
+    this.userScale = THREE.MathUtils.clamp(this.userScale * f, min, max);
+    this.applyScale();
+  }
+
+  /** Double tap: back to the automatic size and orientation. */
+  resetView(): void {
+    if (this.state !== 'preview' && this.state !== 'placed') return;
+    this.holder.rotateY(-this.userYaw);
+    this.userYaw = 0;
+    this.userScale = 1;
+    this.applyScale();
+  }
+
+  private applyScale(): void {
+    const s = this.baseScale * this.userScale;
+    this.holder.scale.setScalar(s);
+    this.cloud.uniforms.uModelScale.value = s;
   }
 
   // ---- per frame -------------------------------------------------------------------------
   tick(frame?: XRFrame): void {
-    const now = performance.now();
     const t = this.elapsed();
     const u = this.cloud.uniforms;
     u.uTime.value = t;
@@ -121,34 +130,10 @@ export class AirdropExperience {
     const cam = this.backend.viewCamera();
     u.uViewportHeight.value = this.backend.viewportHeight();
 
-    // Hand tracking (every 2nd frame keeps mobile frame rates up).
-    let sample: HandSample | null = null;
-    if (this.hand && this.frame++ % 2 === 0) {
-      const src = this.backend.handFrame(frame);
-      if (src) {
-        try {
-          sample = this.hand.detect(src);
-        } catch (err) {
-          console.warn('[hand] detect failed', err);
-        }
-        const p = this.pinch.update(sample ? sample.spread : null);
-        if (sample) {
-          this.lastHandSeen = now;
-          this.handFromSample(sample, cam);
-        }
-        this.hud.hand(sample ? (p === 'pinched' ? 'pinch' : 'tracking') : 'searching', this.backend.handSourceInfo);
-      } else {
-        this.hud.hand('searching', this.backend.handSourceInfo);
-      }
-    }
-    const handVisible = now - this.lastHandSeen < HAND_LOST_MS;
-    const pinchState = handVisible ? this.pinch.state : 'neutral';
-    if (this.buttonHeld && !handVisible) this.handLocal.set(0, -0.12, -HAND_DISTANCE);
-    // Hand / cursor world position follows the camera when not freshly detected.
+    // The particle cluster floats just in front of the phone.
     cam.updateMatrixWorld();
     this.handWorld.copy(this.handLocal).applyMatrix4(cam.matrixWorld);
-    this.cursor.visible = handVisible || this.buttonHeld;
-    this.cursor.position.copy(this.handWorld);
+    this.cursor.visible = false;
 
     const floor = this.backend.floorHit;
     this.reticle.visible = !!floor && this.state !== 'dropping' && this.state !== 'throwing' && this.state !== 'placed';
@@ -156,17 +141,12 @@ export class AirdropExperience {
     this.reticle.material.color.set(this.state === 'grabbed' ? 0x00ff88 : 0x19e3ff);
     this.reticle.material.opacity = 0.6 + 0.3 * Math.sin(t * 5);
 
-    const pinchedNow = pinchState === 'pinched' && this.prevPinch !== 'pinched';
-    this.prevPinch = pinchState;
-
     switch (this.state) {
       case 'preview':
         if (this.isCard()) this.followCard(cam);
         else if (this.needsPlacement) this.placeMiniature(cam);
-        if (pinchedNow) this.startGrab();
         break;
       case 'placed':
-        if (pinchedNow) this.startGrab();
         break;
       case 'grabbing': {
         u.uHand.value.copy(this.handWorld);
@@ -174,7 +154,10 @@ export class AirdropExperience {
         u.uTransition.value = this.animFrom * (1 - k);
         if (k >= 1) {
           this.state = 'grabbed';
-          if (this.returnToPreview) {
+          if (this.autoThrow) {
+            this.autoThrow = false;
+            this.startThrow(cam, floor);
+          } else if (this.returnToPreview) {
             this.returnToPreview = false;
             this.state = 'ungrabbing';
             this.enterPreview();
@@ -184,9 +167,6 @@ export class AirdropExperience {
       }
       case 'grabbed': {
         u.uHand.value.copy(this.handWorld);
-        const handOpen = pinchState === 'open';
-        const released = this.buttonReleased || (handOpen && !this.buttonHeld);
-        if (released) this.startThrow(cam, floor);
         break;
       }
       case 'throwing': {
@@ -219,18 +199,7 @@ export class AirdropExperience {
         break;
       }
     }
-    this.buttonReleased = false;
     this.updateHud(!!floor);
-  }
-
-  private handFromSample(s: HandSample, cam: THREE.Camera): void {
-    const ndc = this.backend.imageToNdc(s.x, s.y);
-    const dir = this.tmpV.set(ndc.x, ndc.y, 0.5).unproject(cam);
-    cam.updateMatrixWorld();
-    const camPos = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld);
-    dir.sub(camPos).normalize();
-    const world = camPos.addScaledVector(dir, HAND_DISTANCE);
-    this.handLocal.copy(world).applyMatrix4(new THREE.Matrix4().copy(cam.matrixWorld).invert());
   }
 
   private enterPreview(): void {
@@ -243,6 +212,8 @@ export class AirdropExperience {
       u.uTransition.value = 1;
     }
     u.uArc.value = 0;
+    this.userScale = 1;
+    this.userYaw = 0;
     const h = this.cloud.cameraHeight;
     if (this.cloud.anchor === 'camera' && h !== null) {
       // Photo card: the scene squashed back into its photo, floating in front of you.
@@ -252,12 +223,14 @@ export class AirdropExperience {
       u.uCamPos.value.copy(camPos);
       u.uCamFwd.value.copy(this.cloud.cameraForward);
       const s = CARD_WIDTH / (2 * CARD_DEPTH * Math.tan((33 * Math.PI) / 180));
+      this.baseScale = s;
       this.holder.scale.setScalar(s);
       u.uModelScale.value = s;
       this.cloud.points.position.set(0, -h, CARD_DEPTH);
     } else {
       u.uFlat.value = 0;
       const s = MINIATURE_SIZE / this.cloud.radius;
+      this.baseScale = s;
       this.holder.scale.setScalar(s);
       u.uModelScale.value = s;
       this.cloud.points.position.copy(this.cloud.center).multiplyScalar(-1);
@@ -365,6 +338,9 @@ export class AirdropExperience {
     this.holder.position.copy(landing);
     this.holder.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
     this.holder.scale.setScalar(1);
+    this.baseScale = 1;
+    this.userScale = 1;
+    this.userYaw = 0;
     this.cloud.points.position.set(0, 0, 0);
     u.uFlat.value = 0;
     u.uModelScale.value = 1;
@@ -381,16 +357,16 @@ export class AirdropExperience {
   private updateHud(hasFloor: boolean): void {
     const hints: Record<AirdropState, string> = {
       preview: this.cloud.uniforms.uFlat.value > 0.5
-        ? 'Pinch the photo (thumb + index finger in front of the camera) or hold the button to pull it out.'
-        : 'Walk around the miniature. To grab it, pinch thumb + index finger in front of the camera, or hold the button.',
+        ? 'Tap Drop to throw the photo onto the floor in front of you.'
+        : 'Drag to turn it, pinch with two fingers to resize. Tap Drop to throw it onto the floor.',
       grabbing: 'Grabbing…',
-      grabbed: 'Open your hand (or let go of the button) to throw it onto the floor in front of you.',
+      grabbed: '',
       ungrabbing: '',
       throwing: '',
       dropping: 'Expanding to life size…',
       placed: this.cloud.anchor === 'camera'
-        ? 'You are standing where the photo was taken. Look around and walk in. Pinch to pick it up again.'
-        : 'Walk around and inside it. Pinch again (or tap Pick up again) to grab it back.',
+        ? 'You are standing where it was filmed. Walk in. Drag to turn, pinch to resize, double-tap to reset.'
+        : 'Walk around it. Drag to turn, pinch to resize, double-tap to reset.',
     };
     const key = `${this.state}|${hasFloor}`;
     if (key === this.lastHudKey) return;
@@ -415,7 +391,6 @@ export class AirdropExperience {
   }
 
   dispose(): void {
-    this.hand?.close();
     this.scene.remove(this.holder, this.reticle, this.cursor);
     this.holder.remove(this.cloud.points);
     this.reticle.geometry.dispose();

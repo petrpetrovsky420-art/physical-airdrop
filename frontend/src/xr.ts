@@ -57,8 +57,7 @@ export class XRBackend implements ARBackend {
     await XRBackend.endActive();
     const session = await navigator.xr!.requestSession('immersive-ar', {
       requiredFeatures: ['hit-test', 'local-floor'],
-      // 'camera-access' = WebXR Raw Camera Access (lets MediaPipe see the AR camera feed).
-      optionalFeatures: ['dom-overlay', 'camera-access'],
+      optionalFeatures: ['dom-overlay'],
       domOverlay: { root: overlayRoot },
     } as XRSessionInit);
     XRBackend.active = session;

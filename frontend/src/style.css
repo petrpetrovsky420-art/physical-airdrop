@@ -43,6 +43,9 @@ h2 { margin: 0 0 12px; font-size: 20px; }
 #hud { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: space-between; pointer-events: none;
   padding: max(calc(env(safe-area-inset-top) + 12px), 44px) 16px max(calc(env(safe-area-inset-bottom) + 18px), 28px); }
 #hud * { pointer-events: auto; }
+#touch { position: absolute; inset: 0; touch-action: none; z-index: 0; }
+.hud-top, .hud-bottom, #hint { position: relative; z-index: 1; }
+#hint { pointer-events: none !important; }
 .hud-top { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .hud-top #exit-btn { margin-left: auto; }
 .pill { background: var(--panel); border: 1px solid rgba(0, 255, 136, 0.3); border-radius: 999px; padding: 8px 14px; font-weight: 600; font-size: 14px; }

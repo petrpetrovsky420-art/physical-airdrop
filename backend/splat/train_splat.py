@@ -190,9 +190,23 @@ def main(work: Path) -> None:
     used = [n for n in names if n in w2c]
 
     # Anchor: first registered camera = origin, cv -> three (y up, z towards viewer).
-    ref = w2c[used[0]]
-    cv2three = np.diag([1.0, -1.0, -1.0, 1.0])
-    to_ref = cv2three @ ref  # world -> three frame of the reference camera
+    # Orientation: "up" is the average up direction of all cameras (people hold the phone roughly
+    # upright, even if the first frame is tilted); forward is the first camera's view, levelled.
+    # The first camera's position is the origin (you stand where filming started).
+    c2ws = [np.linalg.inv(w2c[n]) for n in used]
+    up = np.mean([c[:3, :3] @ np.array([0.0, -1.0, 0.0]) for c in c2ws], axis=0)
+    up /= np.linalg.norm(up)
+    fwd = c2ws[0][:3, :3] @ np.array([0.0, 0.0, 1.0])
+    fwd = fwd - up * float(fwd @ up)
+    if np.linalg.norm(fwd) < 1e-6:
+        fwd = np.cross(up, [1.0, 0.0, 0.0])
+    fwd /= np.linalg.norm(fwd)
+    z_ax = -fwd  # three.js: the camera looks down -Z
+    x_ax = np.cross(up, z_ax)
+    Rw = np.stack([x_ax, up, z_ax])  # rows: world -> three axes
+    to_ref = np.eye(4)
+    to_ref[:3, :3] = Rw
+    to_ref[:3, 3] = -Rw @ c2ws[0][:3, 3]  # world -> three frame, origin at the first camera
 
     # Dense init: unproject each depth map (scaled to agree with the poses) into the reference frame.
     progress(20, "Building initial Gaussians from depth")
@@ -276,7 +290,7 @@ def main(work: Path) -> None:
     strategy.check_sanity(params, optimizers)
     state = strategy.initialize_state(scene_scale=scene_scale)
     win = _gauss_window(device=dev)
-    max_gauss = int(meta.get("max_gaussians", 450_000))
+    max_gauss = int(meta.get("max_gaussians", 220_000))
     rng = np.random.default_rng(0)
 
     progress(25, f"Training Gaussian splats ({len(used)} views, {N:,} initial)")
@@ -292,6 +306,11 @@ def main(work: Path) -> None:
         gt = gts[i]
         l1 = (img - gt).abs().mean()
         loss = 0.8 * l1 + 0.2 * (1 - ssim(img.permute(2, 0, 1)[None], gt.permute(2, 0, 1)[None], win))
+        # Regularisers against "needles" and haze: penalise very elongated Gaussians (max/min scale
+        # above 6) and nudge opacities down so useless floaters get pruned.
+        sc = torch.exp(params["scales"])
+        ratio = sc.max(dim=1).values / sc.min(dim=1).values.clamp_min(1e-8)
+        loss = loss + 0.05 * F.relu(ratio - 6.0).mean() + 2e-4 * torch.sigmoid(params["opacities"]).mean()
         strategy.step_pre_backward(params, optimizers, state, step, info)
         loss.backward()
         for opt in optimizers.values():
@@ -300,6 +319,15 @@ def main(work: Path) -> None:
         sched.step()
         if len(params["means"]) < max_gauss:
             strategy.step_post_backward(params, optimizers, state, step, info, packed=False)
+        elif step % 500 == 0 and step < iters * 0.9:
+            # Over budget: drop the least opaque Gaussians (phones render ~200k comfortably).
+            with torch.no_grad():
+                n_drop = len(params["means"]) - int(max_gauss * 0.9)
+                order = torch.argsort(params["opacities"])
+                mask = torch.ones(len(params["means"]), dtype=torch.bool, device=dev)
+                mask[order[:n_drop]] = False
+            from gsplat.strategy.ops import remove
+            remove(params=params, optimizers=optimizers, state=state, mask=~mask)
         if step % 100 == 0:
             progress(25 + 70 * step / iters, f"Training splats {step}/{iters} · {len(params['means']):,} Gaussians · loss {loss.item():.3f}")
 
@@ -311,10 +339,13 @@ def main(work: Path) -> None:
         opac = torch.sigmoid(params["opacities"]).cpu().numpy()
         rgb = np.clip(0.5 + C0 * params["sh0"][:, 0].cpu().numpy(), 0, 1)
     keep = (opac > 0.05) & np.isfinite(means).all(1) & (scales.max(1) < 2.0)
+    if keep.sum() > max_gauss:  # final budget: most opaque first
+        thr = np.sort(opac[keep])[-max_gauss]
+        keep &= opac >= thr
     means, scales, quats, opac, rgb = means[keep], scales[keep], quats[keep], opac[keep], rgb[keep]
     write_splat(work / "scene.splat", means, scales, quats, opac, rgb)
     vis = opac > 0.3
-    mp = int(meta.get("max_points", 450_000))
+    mp = min(int(meta.get("max_points", 450_000)), 150_000)
     idx = np.flatnonzero(vis)
     if len(idx) > mp:
         idx = rng.choice(idx, mp, replace=False)

@@ -266,22 +266,14 @@ window.addEventListener('pagehide', () => void XRBackend.endActive());
 const hudCallbacks = {
   status(state: AirdropState, hint: string) {
     const labels: Record<AirdropState, string> = {
-      preview: 'Preview', grabbing: 'Grabbing', grabbed: 'Holding', ungrabbing: 'Preview',
-      throwing: 'Throwing', dropping: 'Dropping', placed: 'Placed 1:1',
+      preview: 'Preview', grabbing: 'Pulling out', grabbed: 'Holding', ungrabbing: 'Preview',
+      throwing: 'Throwing', dropping: 'Dropping', placed: 'Placed',
     };
     $('hud-status').textContent = labels[state];
     $('hint').textContent = hint;
   },
-  hand(state: 'off' | 'loading' | 'searching' | 'tracking' | 'pinch', info?: string) {
-    const el = $('hand-indicator');
-    const text = { off: 'off', loading: 'loading…', searching: 'looking for hand', tracking: 'tracking', pinch: 'pinch' }[state];
-    el.textContent = `✋ ${text}`;
-    el.title = info ?? '';
-    el.classList.toggle('on', state === 'tracking' || state === 'pinch');
-    el.classList.toggle('pinch', state === 'pinch');
-  },
   placed(isPlaced: boolean) {
-    $('reset-btn').classList.toggle('hidden', !isPlaced);
+    $('grab-btn').textContent = isPlaced ? '↺ Pick up' : '✨ Drop into the room';
   },
 };
 
@@ -344,27 +336,52 @@ $('exit-btn').addEventListener('click', () => {
   if (backend?.kind === 'webxr') backend.end(); // fires 'end' -> endAR
   else endAR();
 });
-$('reset-btn').addEventListener('click', () => experience?.pickUpAgain());
+// Main button: Drop the preview into the room / Pick the placed scene up again.
+$('grab-btn').addEventListener('click', () => experience?.primaryAction());
 
-// Hold-to-grab fallback button (always available, also inside WebXR via dom-overlay).
-const grabBtn = $('grab-btn');
-const down = (e: Event) => {
-  e.preventDefault();
-  grabBtn.classList.add('active');
-  experience?.buttonDown();
-};
-const up = (e: Event) => {
-  e.preventDefault();
-  grabBtn.classList.remove('active');
-  experience?.buttonUp();
-};
-grabBtn.addEventListener('pointerdown', (e) => {
-  grabBtn.setPointerCapture((e as PointerEvent).pointerId);
-  down(e);
+// Touch gestures on the AR view: one finger turns the model, two fingers pinch to resize,
+// double tap resets.
+const touchEl = $('touch');
+const pointers = new Map<number, { x: number; y: number }>();
+let pinchDist = 0;
+let lastTap = 0;
+touchEl.addEventListener('pointerdown', (e) => {
+  touchEl.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()];
+    pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+  }
+  const now = performance.now();
+  if (pointers.size === 1 && now - lastTap < 300) experience?.resetView();
+  lastTap = now;
 });
-grabBtn.addEventListener('pointerup', up);
-grabBtn.addEventListener('pointercancel', up);
-grabBtn.addEventListener('contextmenu', (e) => e.preventDefault());
+touchEl.addEventListener('pointermove', (e) => {
+  const prev = pointers.get(e.pointerId);
+  if (!prev) return;
+  const cur = { x: e.clientX, y: e.clientY };
+  pointers.set(e.pointerId, cur);
+  if (pointers.size === 1) {
+    experience?.rotateBy(((cur.x - prev.x) / window.innerWidth) * Math.PI * 1.5);
+  } else if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (pinchDist > 10 && d > 10) experience?.scaleBy(d / pinchDist);
+    pinchDist = d;
+  }
+});
+const lift = (e: PointerEvent) => {
+  pointers.delete(e.pointerId);
+  pinchDist = 0;
+  if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()];
+    pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+  }
+};
+touchEl.addEventListener('pointerup', lift);
+touchEl.addEventListener('pointercancel', lift);
+touchEl.addEventListener('beforexrselect', (e) => e.preventDefault());
+
 // Taps on DOM-overlay UI must not also fire WebXR 'select' events.
 for (const el of document.querySelectorAll('#hud button')) {
   el.addEventListener('beforexrselect', (e) => e.preventDefault());

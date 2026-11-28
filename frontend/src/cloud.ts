@@ -131,7 +131,7 @@ export class AirdropCloud {
   }
 
   /** Use a trained 3DGS .ply (video mode on the PC) instead of splats derived from the points. */
-  async loadSplatUrl(url: string, maxSplats = 150_000): Promise<void> {
+  async loadSplatUrl(url: string, maxSplats = 250_000): Promise<void> {
     // The trainer writes the most important (big, opaque) splats first, so a phone-sized budget is
     // simply the first N records (32 bytes each) of the .splat file.
     const res = await fetch(url);

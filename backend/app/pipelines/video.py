@@ -245,7 +245,7 @@ def _splat_result(res: dict, out_path: Path, n_frames: int, estimator: DepthEsti
 def run_video(video_path: Path, out_path: Path, progress: ProgressFn) -> ReconstructionResult:
     progress(1, "Reading video")
     use_splats = splat_python() is not None
-    max_k = max(settings.video_max_keyframes, 30) if use_splats else settings.video_max_keyframes
+    max_k = max(settings.video_max_keyframes, 40) if use_splats else settings.video_max_keyframes
     frames = select_keyframes(video_path, settings.video_min_keyframes, max_k, settings.photo_max_side, progress)
     if not frames:
         raise RuntimeError("No usable keyframes found")

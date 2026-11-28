@@ -17,7 +17,7 @@
     <div id="overlay">
       <section id="home" class="panel">
         <h1>Physical <span>AirDrop</span></h1>
-        <p class="sub">Photo or short video → 3D scene → grab it → drop it life-size on your floor.</p>
+        <p class="sub">Photo or short video → 3D scene → drop it life-size into your room.</p>
         <div class="choices">
           <label class="btn primary">📷 Photo<input id="photo-input" type="file" accept="image/*" hidden /></label>
           <label class="btn primary">🎬 Video (3–10 s)<input id="video-input" type="file" accept="video/*" hidden /></label>
@@ -49,15 +49,14 @@
       </section>
 
       <section id="hud" class="hidden">
+        <div id="touch"></div>
         <div class="hud-top">
           <div id="hud-status" class="pill">Starting…</div>
-          <div id="hand-indicator" class="pill small">✋ hand: off</div>
           <button id="exit-btn" class="btn ghost small">Exit</button>
         </div>
         <div id="hint" class="hint"></div>
         <div class="hud-bottom">
-          <button id="reset-btn" class="btn ghost small hidden">Pick up again</button>
-          <button id="grab-btn" class="btn grab">Hold to Grab → Release to Drop</button>
+          <button id="grab-btn" class="btn grab">✨ Drop into the room</button>
         </div>
       </section>
       <div id="toast" class="toast hidden"></div>
