@@ -43,24 +43,44 @@ export class XRBackend implements ARBackend {
     }
   }
 
+  /** The immersive session this page currently holds (only one may exist at a time). */
+  static active: XRSession | null = null;
+
+  /** End a leftover session (e.g. from a start that failed half-way) before requesting a new one. */
+  static async endActive(): Promise<void> {
+    const s = XRBackend.active;
+    XRBackend.active = null;
+    if (s) await s.end().catch(() => undefined);
+  }
+
   static async start(renderer: THREE.WebGLRenderer, overlayRoot: HTMLElement, onEnd: () => void): Promise<XRBackend> {
+    await XRBackend.endActive();
     const session = await navigator.xr!.requestSession('immersive-ar', {
       requiredFeatures: ['hit-test', 'local-floor'],
       // 'camera-access' = WebXR Raw Camera Access (lets MediaPipe see the AR camera feed).
       optionalFeatures: ['dom-overlay', 'camera-access'],
       domOverlay: { root: overlayRoot },
     } as XRSessionInit);
-    renderer.xr.setReferenceSpaceType('local-floor');
-    await renderer.xr.setSession(session);
-    const viewerSpace = await session.requestReferenceSpace('viewer');
-    const hitTestSource = await session.requestHitTestSource!({ space: viewerSpace });
-    if (!hitTestSource) throw new Error('Hit-test source unavailable');
-    const backend = new XRBackend(renderer, session, hitTestSource);
+    XRBackend.active = session;
+    let backend: XRBackend | null = null;
     session.addEventListener('end', () => {
-      backend.cleanup();
+      if (XRBackend.active === session) XRBackend.active = null;
+      backend?.cleanup();
       onEnd();
     });
-    return backend;
+    try {
+      renderer.xr.setReferenceSpaceType('local-floor');
+      await renderer.xr.setSession(session);
+      const viewerSpace = await session.requestReferenceSpace('viewer');
+      const hitTestSource = await session.requestHitTestSource!({ space: viewerSpace });
+      if (!hitTestSource) throw new Error('Hit-test source unavailable');
+      backend = new XRBackend(renderer, session, hitTestSource);
+      return backend;
+    } catch (err) {
+      // Never leave a half-started immersive session behind: it blocks every later Start AR.
+      await XRBackend.endActive();
+      throw err;
+    }
   }
 
   update(frame?: XRFrame): void {

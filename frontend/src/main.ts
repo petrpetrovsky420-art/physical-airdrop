@@ -115,7 +115,12 @@ $('cancel-btn').addEventListener('click', () => {
   currentJob = null;
   show('home');
 });
-$('back-btn').addEventListener('click', () => show('home'));
+$('back-btn').addEventListener('click', () => {
+  void XRBackend.endActive();
+  show('home');
+});
+// Leaving the page (Android back / app switch) must not keep an immersive session alive.
+window.addEventListener('pagehide', () => void XRBackend.endActive());
 
 // ---- AR --------------------------------------------------------------------------------------
 const hudCallbacks = {
