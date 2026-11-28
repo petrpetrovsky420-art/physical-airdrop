@@ -23,11 +23,16 @@ export class AirdropCloud {
   /** Radius of the scene's bounding sphere (metres) and its centre in model space. */
   readonly radius: number;
   readonly center: THREE.Vector3;
+  /** 'camera': scene origin is where the photo/video camera stood (walk-in scenes); 'center': object in the middle. */
+  anchor: 'camera' | 'center' = 'center';
 
   constructor(geometry: THREE.BufferGeometry, pointSize: number) {
     const n = geometry.getAttribute('position').count;
     const color = geometry.getAttribute('color') ?? new THREE.Float32BufferAttribute(new Float32Array(n * 3).fill(0.8), 3);
     geometry.setAttribute('aColor', color);
+    if (!geometry.getAttribute('aSize')) {
+      geometry.setAttribute('aSize', new THREE.Float32BufferAttribute(new Float32Array(n).fill(pointSize), 1));
+    }
     // Random point inside the unit ball (direction + radius) and a per-point random scalar.
     const sphere = new Float32Array(n * 3);
     const rand = new Float32Array(n);
@@ -56,7 +61,7 @@ export class AirdropCloud {
       uSphereRadius: { value: 0.035 },
       uFloorY: { value: 0 },
       uArc: { value: 1 },
-      uPointSize: { value: pointSize },
+      uPointSize: { value: 1 }, // multiplier on the per-point aSize
       uSphereSize: { value: 0.0022 },
       uModelScale: { value: 1 },
       uViewportHeight: { value: 1000 },
@@ -74,6 +79,7 @@ export class AirdropCloud {
 
   static async load(url: string, pointSize: number, onProgress?: (fraction: number) => void): Promise<AirdropCloud> {
     const loader = new PLYLoader();
+    loader.setCustomPropertyNameMapping({ aSize: ['size'] });
     const geometry = await loader.loadAsync(url, (e) => {
       if (onProgress && e.total) onProgress(e.loaded / e.total);
     });

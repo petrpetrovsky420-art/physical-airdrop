@@ -8,7 +8,8 @@ import numpy as np
 _VERTEX_DTYPE = np.dtype([("x", "<f4"), ("y", "<f4"), ("z", "<f4"), ("red", "u1"), ("green", "u1"), ("blue", "u1")])
 
 
-def write_ply(path: Path, points: np.ndarray, colors: np.ndarray, comments: list[str] | None = None) -> None:
+def write_ply(path: Path, points: np.ndarray, colors: np.ndarray, comments: list[str] | None = None,
+              sizes: np.ndarray | None = None) -> None:
     """Write an (N,3) float point array and (N,3) uint8 colour array as binary little-endian PLY.
 
     Coordinates are expected in the frontend's convention: metres, +Y up, floor at y=0,
@@ -21,7 +22,10 @@ def write_ply(path: Path, points: np.ndarray, colors: np.ndarray, comments: list
     if len(points) != len(colors):
         raise ValueError(f"points ({len(points)}) and colors ({len(colors)}) differ in length")
 
-    data = np.empty(len(points), dtype=_VERTEX_DTYPE)
+    dtype = _VERTEX_DTYPE if sizes is None else np.dtype(_VERTEX_DTYPE.descr + [("size", "<f4")])
+    data = np.empty(len(points), dtype=dtype)
+    if sizes is not None:
+        data["size"] = np.asarray(sizes, np.float32).reshape(-1)
     data["x"], data["y"], data["z"] = points[:, 0], points[:, 1], points[:, 2]
     data["red"], data["green"], data["blue"] = colors[:, 0], colors[:, 1], colors[:, 2]
 
@@ -35,8 +39,10 @@ def write_ply(path: Path, points: np.ndarray, colors: np.ndarray, comments: list
         "property uchar red",
         "property uchar green",
         "property uchar blue",
-        "end_header",
     ]
+    if sizes is not None:
+        header.append("property float size")  # suggested splat diameter in metres
+    header += ["end_header"]
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "wb") as f:
         f.write(("\n".join(header) + "\n").encode("ascii"))
@@ -52,7 +58,8 @@ def read_ply(path: Path) -> tuple[np.ndarray, np.ndarray]:
     if header[0] != "ply" or "binary_little_endian" not in header[1]:
         raise ValueError("not a binary little-endian PLY")
     count = next(int(line.split()[2]) for line in header if line.startswith("element vertex"))
-    data = np.frombuffer(raw[end:], dtype=_VERTEX_DTYPE, count=count)
+    dtype = np.dtype(_VERTEX_DTYPE.descr + [("size", "<f4")]) if "property float size" in header else _VERTEX_DTYPE
+    data = np.frombuffer(raw[end:], dtype=dtype, count=count)
     pts = np.stack([data["x"], data["y"], data["z"]], axis=1)
     cols = np.stack([data["red"], data["green"], data["blue"]], axis=1)
     return pts, cols

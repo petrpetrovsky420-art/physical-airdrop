@@ -41,7 +41,7 @@ h2 { margin: 0 0 12px; font-size: 20px; }
   transition: width 0.25s ease; }
 .warnings { margin: 0 0 8px; padding-left: 18px; color: #ffd27a; font-size: 13px; }
 #hud { position: fixed; inset: 0; display: flex; flex-direction: column; justify-content: space-between; pointer-events: none;
-  padding: calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 18px); }
+  padding: max(calc(env(safe-area-inset-top) + 12px), 44px) 16px max(calc(env(safe-area-inset-bottom) + 18px), 28px); }
 #hud * { pointer-events: auto; }
 .hud-top { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .hud-top #exit-btn { margin-left: auto; }
@@ -56,3 +56,5 @@ h2 { margin: 0 0 12px; font-size: 20px; }
 .btn.grab.active { background: rgba(0, 255, 136, 0.35); box-shadow: 0 0 40px rgba(0, 255, 136, 0.8); }
 .toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 120px); transform: translateX(-50%);
   background: rgba(0, 0, 0, 0.8); padding: 10px 16px; border-radius: 12px; font-size: 14px; max-width: 90%; text-align: center; }
+.debug { position: fixed; left: 8px; right: 8px; top: 96px; margin: 0; padding: 6px 8px; font: 11px/1.35 ui-monospace, monospace;
+  background: rgba(0, 0, 0, 0.6); color: #9fffcf; border-radius: 8px; white-space: pre-wrap; pointer-events: none; }

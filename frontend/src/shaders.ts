@@ -79,6 +79,7 @@ uniform float uViewportHeight;
 attribute vec3 aColor;
 attribute vec3 aSphere;
 attribute float aRand;
+attribute float aSize; // per-point splat diameter in metres (scene scale)
 
 varying vec3 vColor;
 varying float vGlow;
@@ -115,7 +116,7 @@ void main() {
   vec4 mv = viewMatrix * vec4(world, 1.0);
   gl_Position = projectionMatrix * mv;
 
-  float sizeWorld = mix(uSphereSize, uPointSize * uModelScale, e) * (1.0 + 0.6 * sin(3.14159 * e));
+  float sizeWorld = mix(uSphereSize, aSize * uPointSize * uModelScale, e) * (1.0 + 0.6 * sin(3.14159 * e));
   gl_PointSize = clamp(sizeWorld * projectionMatrix[1][1] * 0.5 * uViewportHeight / max(-mv.z, 0.01), 1.0, 64.0);
 
   vec3 neon = vec3(0.0, 1.0, 0.533);

@@ -39,9 +39,11 @@ class Settings:
 
     max_upload_mb: int = _env_int("AIRDROP_MAX_UPLOAD_MB", 300)
     # Upper bound on points written to a .ply (mobile GPUs struggle above ~300k).
-    max_points: int = _env_int("AIRDROP_MAX_POINTS", 250_000)
+    max_points: int = _env_int("AIRDROP_MAX_POINTS", 450_000)
     # Longest side the photo is resized to before depth inference / unprojection.
-    photo_max_side: int = _env_int("AIRDROP_PHOTO_MAX_SIDE", 640)
+    photo_max_side: int = _env_int("AIRDROP_PHOTO_MAX_SIDE", 768)
+    # Layered-depth fill (inpainted background behind objects + object volume) for photo scenes.
+    photo_fill: bool = os.environ.get("AIRDROP_PHOTO_FILL", "1") != "0"
     # Assumed horizontal field of view when EXIF has no focal length (typical phone main camera).
     default_hfov_deg: float = _env_float("AIRDROP_DEFAULT_HFOV", 66.0)
     # Relative depth-gradient threshold for removing "flying pixels" at depth discontinuities.

@@ -40,10 +40,10 @@ export class AirdropExperience {
   private buttonReleased = false;
   private readonly tmpV = new THREE.Vector3();
   private readonly tmpQ = new THREE.Quaternion();
-  private readonly spinQ = new THREE.Quaternion();
   private readonly t0 = performance.now();
   private lastHudKey = '';
   private returnToPreview = false;
+  private needsPlacement = true;
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -155,7 +155,7 @@ export class AirdropExperience {
 
     switch (this.state) {
       case 'preview':
-        this.placeMiniature(cam, t);
+        if (this.needsPlacement) this.placeMiniature(cam);
         if (pinchedNow) this.startGrab();
         break;
       case 'placed':
@@ -187,7 +187,7 @@ export class AirdropExperience {
         break;
       }
       case 'ungrabbing': {
-        this.placeMiniature(cam, t);
+        if (this.needsPlacement) this.placeMiniature(cam);
         u.uHand.value.copy(this.handWorld);
         const k = Math.min(1, (t - this.animStart) / GRAB_DURATION);
         u.uTransition.value = this.animFrom + (1 - this.animFrom) * k;
@@ -231,22 +231,26 @@ export class AirdropExperience {
     this.holder.scale.setScalar(s);
     u.uModelScale.value = s;
     this.cloud.points.position.copy(this.cloud.center).multiplyScalar(-1);
+    this.needsPlacement = true;
     this.hud.placed(false);
   }
 
-  /** Floating miniature 50 cm in front of the camera, slowly turning. */
-  private placeMiniature(cam: THREE.Camera, t: number): void {
+  /**
+   * Put the miniature once, ~55 cm ahead of the phone and slightly below eye level, upright and
+   * facing the user. It then stays fixed in the room so you can walk around and look at it.
+   */
+  private placeMiniature(cam: THREE.Camera): void {
     cam.updateMatrixWorld();
     cam.matrixWorld.decompose(this.tmpV, this.tmpQ, new THREE.Vector3());
-    const offset = new THREE.Vector3(0, -0.02, -0.5).applyQuaternion(this.tmpQ);
-    this.holder.position.copy(this.tmpV).add(offset);
-    // Yaw-only orientation so the miniature stays upright, plus a slow spin.
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.tmpQ);
-    const yaw = Math.atan2(-fwd.x, -fwd.z);
-    this.holder.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
-    this.spinQ.setFromAxisAngle(new THREE.Vector3(0, 1, 0), t * 0.5);
-    this.holder.quaternion.multiply(this.spinQ);
-    this.holder.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.35));
+    fwd.y = 0;
+    if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1);
+    fwd.normalize();
+    this.holder.position.copy(this.tmpV).addScaledVector(fwd, 0.55);
+    this.holder.position.y -= 0.15;
+    // Front of the scene (+Z, the side the photo was taken from) faces the user.
+    this.holder.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(-fwd.x, -fwd.z));
+    this.needsPlacement = false;
   }
 
   private startGrab(): void {
@@ -281,17 +285,35 @@ export class AirdropExperience {
 
   private updateHud(hasFloor: boolean): void {
     const hints: Record<AirdropState, string> = {
-      preview: 'Pinch your thumb and index finger in front of the camera to grab the miniature, or press and hold the button.',
+      preview: 'Walk around the miniature. To grab it, pinch thumb + index finger in front of the camera, or hold the button.',
       grabbing: 'Grabbing…',
       grabbed: hasFloor ? 'Open your hand (or let go of the button) to drop it here.' : 'Point the phone at the floor.',
       ungrabbing: '',
       dropping: 'Expanding to life size…',
-      placed: 'Walk around and inside it. Pinch again (or tap Pick up again) to grab it back.',
+      placed: this.cloud.anchor === 'camera'
+        ? 'Walk to the spot where you dropped it: that is where the photo was taken. Step in and look around.'
+        : 'Walk around and inside it. Pinch again (or tap Pick up again) to grab it back.',
     };
     const key = `${this.state}|${hasFloor}`;
     if (key === this.lastHudKey) return;
     this.lastHudKey = key;
     this.hud.status(this.state, hints[this.state]);
+  }
+
+  /** One-line state dump for the ?debug overlay (DevTools disconnects during immersive sessions). */
+  debugInfo(renderer: THREE.WebGLRenderer): string {
+    const cam = this.backend.viewCamera();
+    const c = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld);
+    const h = new THREE.Vector3();
+    this.holder.getWorldPosition(h);
+    const u = this.cloud.uniforms;
+    const f = (v: THREE.Vector3) => v.toArray().map((x) => x.toFixed(2)).join(',');
+    const gl = renderer.getContext();
+    return `${this.backend.kind} ${this.state} xr=${renderer.xr.isPresenting} cams=${renderer.xr.getCamera().cameras.length}\n` +
+      `cam ${f(c)} holder ${f(h)} s=${this.holder.scale.x.toFixed(3)} inScene=${!!this.holder.parent}\n` +
+      `pts=${this.cloud.points.geometry.getAttribute('position').count} t=${u.uTransition.value.toFixed(2)} vh=${u.uViewportHeight.value} ` +
+      `ps=${u.uPointSize.value.toFixed(4)} ms=${u.uModelScale.value.toFixed(3)} floor=${this.backend.floorHit ? f(this.backend.floorHit) : '-'}\n` +
+      `gl err=${gl.getError()} hand=${this.backend.handSourceInfo}`;
   }
 
   dispose(): void {

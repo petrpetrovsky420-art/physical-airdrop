@@ -33,6 +33,8 @@ renderer.setClearColor(0x000000, 0);
 renderer.xr.enabled = true;
 stage.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
+const xrUserCamera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 100);
+scene.add(xrUserCamera);
 
 // ---- state -----------------------------------------------------------------------------------
 const params = new URLSearchParams(location.search);
@@ -73,6 +75,7 @@ async function runJob(mode: Mode, file: File | null): Promise<void> {
     cloud?.dispose();
     cloud = await AirdropCloud.load(done.url!, done.result!.point_size, (f) => setProgress(f * 100, 'Downloading .ply'));
     const r = done.result!;
+    cloud.anchor = r.anchor === 'camera' ? 'camera' : 'center';
     $('ready-info').textContent = `${r.num_points.toLocaleString()} points · ${r.method} · ${r.seconds}s on PC`;
     $('ready-warnings').innerHTML = '';
     for (const w of r.warnings) {
@@ -151,11 +154,17 @@ async function startAR(): Promise<void> {
     show('hud');
     experience = new AirdropExperience(scene, cloud, backend, hudCallbacks);
     if (params.has('debug')) Object.assign(window, { __airdrop: { experience, scene, renderer, THREE } });
-    const fallbackCam = backend.kind === 'fallback' ? (backend as FallbackBackend).camera : null;
+    // In WebXR, render with an ordinary scene camera: three.js replaces its pose/projection with the
+    // XR viewer's every frame (standard pattern; near plane small enough for a hand-held miniature).
+    const renderCam = backend.kind === 'fallback' ? (backend as FallbackBackend).camera : xrUserCamera;
+    const debugEl = params.has('debug') ? $('debug') : null;
+    if (debugEl) debugEl.classList.remove('hidden');
+    let frameNo = 0;
     renderer.setAnimationLoop((_t, frame) => {
       if (!experience) return;
       experience.tick(frame);
-      renderer.render(scene, fallbackCam ?? (renderer.xr.getCamera() as THREE.Camera));
+      renderer.render(scene, renderCam);
+      if (debugEl && frameNo++ % 20 === 0) debugEl.textContent = experience.debugInfo(renderer);
     });
     if (backend.kind === 'fallback') {
       window.setTimeout(() => {

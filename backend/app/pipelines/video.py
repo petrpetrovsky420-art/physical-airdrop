@@ -255,7 +255,7 @@ def run_video(video_path: Path, out_path: Path, progress: ProgressFn) -> Reconst
 
     progress(88, "Voxel fusion and floor levelling")
     pts_cv, cols = voxel_downsample(pts_cv, cols, settings.voxel_size_m)
-    pts, floor_found = align_to_floor(cv_to_three(pts_cv))
+    pts, floor_found = align_to_floor(cv_to_three(pts_cv), anchor="camera")
     pts, cols = limit_points(pts, cols, settings.max_points)
     if not floor_found:
         warnings.append("No floor plane detected; scene placed by its lowest points.")
