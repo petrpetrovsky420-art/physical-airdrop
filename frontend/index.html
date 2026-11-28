@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#05070a" />
+    <title>Physical AirDrop</title>
+  </head>
+  <body>
+    <video id="camera" playsinline muted autoplay></video>
+    <div id="stage"></div>
+
+    <!-- Everything below lives in the WebXR dom-overlay root, so it stays visible in AR. -->
+    <div id="overlay">
+      <section id="home" class="panel">
+        <h1>Physical <span>AirDrop</span></h1>
+        <p class="sub">Photo or short video → 3D scene → grab it → drop it life-size on your floor.</p>
+        <div class="choices">
+          <label class="btn primary">📷 Photo<input id="photo-input" type="file" accept="image/*" hidden /></label>
+          <label class="btn primary">🎬 Video (3–10 s)<input id="video-input" type="file" accept="video/*" hidden /></label>
+          <button id="demo-btn" class="btn">🪑 Instant demo (park bench)</button>
+        </div>
+        <p id="server-status" class="muted">Connecting to PC…</p>
+      </section>
+
+      <section id="progress" class="panel hidden">
+        <h2 id="progress-title">Uploading…</h2>
+        <div class="bar"><div id="progress-fill"></div></div>
+        <p id="progress-msg" class="muted"></p>
+        <button id="cancel-btn" class="btn ghost">Back</button>
+      </section>
+
+      <section id="ready" class="panel hidden">
+        <h2>Scene ready</h2>
+        <p id="ready-info" class="muted"></p>
+        <ul id="ready-warnings" class="warnings"></ul>
+        <button id="start-ar-btn" class="btn primary big">Start AR</button>
+        <p id="ar-support" class="muted small"></p>
+        <button id="back-btn" class="btn ghost">New capture</button>
+      </section>
+
+      <section id="hud" class="hidden">
+        <div class="hud-top">
+          <div id="hud-status" class="pill">Starting…</div>
+          <div id="hand-indicator" class="pill small">✋ hand: off</div>
+          <button id="exit-btn" class="btn ghost small">Exit</button>
+        </div>
+        <div id="hint" class="hint"></div>
+        <div class="hud-bottom">
+          <button id="reset-btn" class="btn ghost small hidden">Pick up again</button>
+          <button id="grab-btn" class="btn grab">Hold to Grab → Release to Drop</button>
+        </div>
+      </section>
+      <div id="toast" class="toast hidden"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

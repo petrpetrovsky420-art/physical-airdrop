@@ -1,0 +1,223 @@
+import * as THREE from 'three';
+import './style.css';
+import { AirdropExperience, type AirdropState } from './airdrop';
+import { health, submitJob, watchJob, type JobSnapshot, type Mode } from './api';
+import type { ARBackend } from './backend-types';
+import { AirdropCloud } from './cloud';
+import { FallbackBackend } from './fallback';
+import { XRBackend } from './xr';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const panels = { home: $('home'), progress: $('progress'), ready: $('ready'), hud: $('hud') };
+type Panel = keyof typeof panels;
+
+function show(panel: Panel): void {
+  for (const [k, el] of Object.entries(panels)) el.classList.toggle('hidden', k !== panel);
+}
+
+let toastTimer: number | undefined;
+function toast(msg: string, ms = 3500): void {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => el.classList.add('hidden'), ms);
+}
+
+// ---- renderer --------------------------------------------------------------------------------
+const stage = $('stage');
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setClearColor(0x000000, 0);
+renderer.xr.enabled = true;
+stage.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+
+// ---- state -----------------------------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const forceFallback = params.has('fallback');
+let cloud: AirdropCloud | null = null;
+let currentJob: ReturnType<typeof watchJob> | null = null;
+let experience: AirdropExperience | null = null;
+let backend: ARBackend | null = null;
+let xrSupported = false;
+
+void (async () => {
+  try {
+    const h = await health();
+    const gpu = h.device.device === 'cpu' ? 'CPU' : h.device.device.toUpperCase();
+    const depth = h.device.torch_available && h.device.transformers_available ? 'neural depth' : 'heuristic depth (no torch)';
+    $('server-status').textContent = `Connected to PC · ${gpu} · ${depth}`;
+  } catch {
+    $('server-status').textContent = 'PC server not reachable. Check the USB / Wi-Fi connection.';
+  }
+  xrSupported = !forceFallback && (await XRBackend.isSupported());
+})();
+
+// ---- capture / upload ------------------------------------------------------------------------
+async function runJob(mode: Mode, file: File | null): Promise<void> {
+  show('progress');
+  $('progress-title').textContent = mode === 'demo' ? 'Generating demo scene…' : 'Uploading to PC…';
+  setProgress(0, '');
+  try {
+    const jobId = await submitJob(mode, file, (f) => setProgress(f * 100, `Uploading ${(f * 100).toFixed(0)}%`));
+    $('progress-title').textContent = mode === 'demo' ? 'Generating demo scene…' : 'Reconstructing 3D scene on PC…';
+    setProgress(0, 'Queued');
+    const job = watchJob(jobId, (s: JobSnapshot) => setProgress(s.progress, s.message));
+    currentJob = job;
+    const done = await job.promise;
+    if (currentJob !== job) return; // user pressed Back
+    currentJob = null;
+    $('progress-title').textContent = 'Downloading point cloud…';
+    cloud?.dispose();
+    cloud = await AirdropCloud.load(done.url!, done.result!.point_size, (f) => setProgress(f * 100, 'Downloading .ply'));
+    const r = done.result!;
+    $('ready-info').textContent = `${r.num_points.toLocaleString()} points · ${r.method} · ${r.seconds}s on PC`;
+    $('ready-warnings').innerHTML = '';
+    for (const w of r.warnings) {
+      const li = document.createElement('li');
+      li.textContent = w;
+      $('ready-warnings').appendChild(li);
+    }
+    $('ar-support').textContent = xrSupported
+      ? 'Native WebXR AR with floor detection.'
+      : 'WebXR AR is not available here (needs Chrome on an ARCore phone with "Google Play Services for AR"). ' +
+        'Starting preview mode instead: camera + gyroscope with a virtual floor 1.4 m below the phone.';
+    show('ready');
+  } catch (err) {
+    currentJob = null;
+    toast((err as Error).message, 6000);
+    show('home');
+  }
+}
+
+function setProgress(pct: number, msg: string): void {
+  $('progress-fill').style.width = `${Math.max(0, Math.min(100, pct))}%`;
+  $('progress-msg').textContent = msg;
+}
+
+function onFile(input: HTMLInputElement, mode: Mode): void {
+  input.addEventListener('change', () => {
+    const file = input.files?.[0];
+    input.value = '';
+    if (file) void runJob(mode, file);
+  });
+}
+onFile($<HTMLInputElement>('photo-input'), 'photo');
+onFile($<HTMLInputElement>('video-input'), 'video');
+$('demo-btn').addEventListener('click', () => void runJob('demo', null));
+$('cancel-btn').addEventListener('click', () => {
+  currentJob?.cancel();
+  currentJob = null;
+  show('home');
+});
+$('back-btn').addEventListener('click', () => show('home'));
+
+// ---- AR --------------------------------------------------------------------------------------
+const hudCallbacks = {
+  status(state: AirdropState, hint: string) {
+    const labels: Record<AirdropState, string> = {
+      preview: 'Miniature', grabbing: 'Grabbing', grabbed: 'Holding', ungrabbing: 'Miniature',
+      dropping: 'Dropping', placed: 'Placed 1:1',
+    };
+    $('hud-status').textContent = labels[state];
+    $('hint').textContent = hint;
+  },
+  hand(state: 'off' | 'loading' | 'searching' | 'tracking' | 'pinch', info?: string) {
+    const el = $('hand-indicator');
+    const text = { off: 'off', loading: 'loading…', searching: 'looking for hand', tracking: 'tracking', pinch: 'pinch' }[state];
+    el.textContent = `✋ ${text}`;
+    el.title = info ?? '';
+    el.classList.toggle('on', state === 'tracking' || state === 'pinch');
+    el.classList.toggle('pinch', state === 'pinch');
+  },
+  placed(isPlaced: boolean) {
+    $('reset-btn').classList.toggle('hidden', !isPlaced);
+  },
+};
+
+async function startAR(): Promise<void> {
+  if (!cloud) return;
+  const btn = $<HTMLButtonElement>('start-ar-btn');
+  btn.disabled = true;
+  try {
+    if (xrSupported) {
+      backend = await XRBackend.start(renderer, $('overlay'), endAR);
+    } else {
+      backend = await FallbackBackend.start($<HTMLVideoElement>('camera'), renderer, stage);
+    }
+    document.body.classList.add('in-ar');
+    show('hud');
+    experience = new AirdropExperience(scene, cloud, backend, hudCallbacks);
+    if (params.has('debug')) Object.assign(window, { __airdrop: { experience, scene, renderer, THREE } });
+    const fallbackCam = backend.kind === 'fallback' ? (backend as FallbackBackend).camera : null;
+    renderer.setAnimationLoop((_t, frame) => {
+      if (!experience) return;
+      experience.tick(frame);
+      renderer.render(scene, fallbackCam ?? (renderer.xr.getCamera() as THREE.Camera));
+    });
+    if (backend.kind === 'fallback') {
+      window.setTimeout(() => {
+        if (backend?.kind === 'fallback' && !(backend as FallbackBackend).gyroActive) {
+          toast('No gyroscope data: drag to look around, WASD to move (desktop).', 5000);
+        }
+      }, 1500);
+    }
+  } catch (err) {
+    console.error(err);
+    toast(`Could not start AR: ${(err as Error).message}`, 7000);
+    backend?.end();
+    backend = null;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function endAR(): void {
+  renderer.setAnimationLoop(null);
+  experience?.dispose();
+  experience = null;
+  if (backend?.kind === 'fallback') backend.end();
+  backend = null;
+  document.body.classList.remove('in-ar');
+  renderer.clear();
+  show('ready');
+}
+
+$('start-ar-btn').addEventListener('click', () => void startAR());
+$('exit-btn').addEventListener('click', () => {
+  if (backend?.kind === 'webxr') backend.end(); // fires 'end' -> endAR
+  else endAR();
+});
+$('reset-btn').addEventListener('click', () => experience?.pickUpAgain());
+
+// Hold-to-grab fallback button (always available, also inside WebXR via dom-overlay).
+const grabBtn = $('grab-btn');
+const down = (e: Event) => {
+  e.preventDefault();
+  grabBtn.classList.add('active');
+  experience?.buttonDown();
+};
+const up = (e: Event) => {
+  e.preventDefault();
+  grabBtn.classList.remove('active');
+  experience?.buttonUp();
+};
+grabBtn.addEventListener('pointerdown', (e) => {
+  grabBtn.setPointerCapture((e as PointerEvent).pointerId);
+  down(e);
+});
+grabBtn.addEventListener('pointerup', up);
+grabBtn.addEventListener('pointercancel', up);
+grabBtn.addEventListener('contextmenu', (e) => e.preventDefault());
+// Taps on DOM-overlay UI must not also fire WebXR 'select' events.
+for (const el of document.querySelectorAll('#hud button')) {
+  el.addEventListener('beforexrselect', (e) => e.preventDefault());
+}
+
+window.addEventListener('resize', () => {
+  if (!renderer.xr.isPresenting) renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+show('home');

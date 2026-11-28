@@ -1,0 +1,9 @@
+# Neural depth (Depth-Anything-V2) for photo + video pipelines.
+# Without these the server still runs: demo mode works and photo/video fall back
+# to a heuristic depth estimate (clearly flagged in the job result).
+#
+# NVIDIA GPU: install the CUDA build of torch first, e.g.
+#   pip install torch --index-url https://download.pytorch.org/whl/cu124
+# Apple Silicon / CPU: the default PyPI wheel is fine (MPS is used automatically).
+torch>=2.3
+transformers>=4.45

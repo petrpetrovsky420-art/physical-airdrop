@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.pyc
+backend/.venv/
+backend/data/
+.pytest_cache/
+# Node
+frontend/node_modules/
+frontend/dist/
+frontend/public/mediapipe/
+# Local certificates (generated per machine; never commit private keys)
+certs/*
+!certs/.gitkeep
+!certs/README.md
+.DS_Store
