@@ -5,6 +5,7 @@ import { api, getServer, health, setServer, submitJob, watchJob, type JobSnapsho
 import { buildBenchGeometry } from './local/demo';
 import { reconstructPhotoLocally } from './local/reconstruct';
 import type { ARBackend } from './backend-types';
+import { SparkRenderer } from '@sparkjsdev/spark';
 import { AirdropCloud } from './cloud';
 import { FallbackBackend } from './fallback';
 import { XRBackend } from './xr';
@@ -37,6 +38,9 @@ stage.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 const xrUserCamera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 100);
 scene.add(xrUserCamera);
+// Gaussian-splat renderer (sorts and draws every SplatMesh in the scene).
+const spark = new SparkRenderer({ renderer });
+scene.add(spark);
 
 // ---- state -----------------------------------------------------------------------------------
 const params = new URLSearchParams(location.search);
@@ -100,6 +104,7 @@ async function runLocal(mode: Mode, file: File | null): Promise<void> {
       const t0 = performance.now();
       cloud = new AirdropCloud(buildBenchGeometry(), 0.012);
       cloud.anchor = 'center';
+      await prepareSplats(cloud);
       const n = cloud.points.geometry.getAttribute('position').count;
       showReady(`${n.toLocaleString()} points · demo: park bench · ${((performance.now() - t0) / 1000).toFixed(1)}s on phone`, []);
       return;
@@ -108,11 +113,24 @@ async function runLocal(mode: Mode, file: File | null): Promise<void> {
     cloud = new AirdropCloud(r.geometry, r.pointSize);
     cloud.anchor = 'camera';
     cloud.cameraHeight = r.cameraHeight;
+    await prepareSplats(cloud);
     showReady(`${r.numPoints.toLocaleString()} points · ${r.method} · ${r.seconds}s on phone`, r.warnings);
   } catch (err) {
     console.error(err);
     toast((err as Error).message, 7000);
     show('home');
+  }
+}
+
+/** Turn the loaded scene into Gaussian splats (or load the PC's trained splats). Failures fall back to particles only. */
+async function prepareSplats(c: AirdropCloud, splatUrl?: string): Promise<void> {
+  if (params.has('nosplat')) return;
+  setProgress(100, 'Building Gaussian splats');
+  try {
+    if (splatUrl) await c.loadSplatUrl(splatUrl);
+    else await c.buildSplats();
+  } catch (err) {
+    console.warn('[splat] failed, using particles only', err);
   }
 }
 
@@ -142,6 +160,7 @@ async function runJob(mode: Mode, file: File | null): Promise<void> {
     const r = done.result!;
     cloud.anchor = r.anchor === 'camera' ? 'camera' : 'center';
     cloud.cameraHeight = typeof r.camera_height === 'number' ? r.camera_height : null;
+    await prepareSplats(cloud, typeof r.splat_url === 'string' ? api(r.splat_url) : undefined);
     showReady(`${r.num_points.toLocaleString()} points · ${r.method} · ${r.seconds}s on PC`, r.warnings);
   } catch (err) {
     currentJob = null;

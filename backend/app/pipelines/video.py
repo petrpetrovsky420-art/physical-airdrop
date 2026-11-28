@@ -18,6 +18,7 @@ Strategy
 from __future__ import annotations
 
 import logging
+import shutil
 from pathlib import Path
 
 import cv2
@@ -27,6 +28,7 @@ from ..config import settings
 from ..ply import write_ply
 from .base import ProgressFn, ReconstructionResult
 from .depth import DepthEstimator, get_depth_estimator
+from .splat_runner import splat_python, train_splats
 from .geometry import (Intrinsics, align_to_floor, cv_to_three, depth_edge_mask, limit_points, unproject,
                        voxel_downsample)
 
@@ -219,10 +221,32 @@ def _try_dust3r(frames: list[np.ndarray], estimator: DepthEstimator, K: Intrinsi
         return None
 
 
+def _splat_result(res: dict, out_path: Path, n_frames: int, estimator: DepthEstimator,
+                  warnings: list[str]) -> ReconstructionResult:
+    """Points for the particle transition + the trained .splat next to the .ply."""
+    npz = np.load(res["points_path"])
+    pts, cols, sizes = npz["points"], npz["colors"], npz["sizes"]
+    write_ply(out_path, pts, cols, comments=["Physical AirDrop video reconstruction (Gaussian splats)"], sizes=sizes)
+    splat_out = out_path.with_suffix(".splat")
+    shutil.copyfile(res["splat_path"], splat_out)
+    shutil.rmtree(Path(res["splat_path"]).parent, ignore_errors=True)
+    if not res.get("floor_plane_found", True):
+        warnings.append("No floor plane detected; scene placed by its lowest points.")
+    return ReconstructionResult(
+        out_path, len(pts), point_size=float(np.median(sizes)) if len(sizes) else 0.01,
+        method=f"video: Gaussian splats, {res['gaussians']:,} Gaussians ({res['poses']})", warnings=warnings,
+        extra={"keyframes": n_frames, "registered_views": res["views"], "floor_plane_found": res.get("floor_plane_found"),
+               "neural_depth": estimator.neural, "anchor": "camera", "camera_height": round(res["camera_height"], 3),
+               "splat_url": f"/outputs/{splat_out.name}", "gaussians": res["gaussians"],
+               "splat_seconds": res["seconds"], "peak_vram_mb": res.get("peak_vram_mb")},
+    )
+
+
 def run_video(video_path: Path, out_path: Path, progress: ProgressFn) -> ReconstructionResult:
     progress(1, "Reading video")
-    frames = select_keyframes(video_path, settings.video_min_keyframes, settings.video_max_keyframes,
-                              settings.photo_max_side, progress)
+    use_splats = splat_python() is not None
+    max_k = max(settings.video_max_keyframes, 30) if use_splats else settings.video_max_keyframes
+    frames = select_keyframes(video_path, settings.video_min_keyframes, max_k, settings.photo_max_side, progress)
     if not frames:
         raise RuntimeError("No usable keyframes found")
     h, w = frames[0].shape[:2]
@@ -235,7 +259,7 @@ def run_video(video_path: Path, out_path: Path, progress: ProgressFn) -> Reconst
         warnings.append(warning)
 
     method = ""
-    fused = _try_dust3r(frames, estimator, K, progress) if estimator.neural else None
+    fused = _try_dust3r(frames, estimator, K, progress) if (estimator.neural and not use_splats) else None
     if fused is not None:
         pts_cv, cols = fused
         method = "video: DUSt3R + metric scale"
@@ -247,6 +271,14 @@ def run_video(video_path: Path, out_path: Path, progress: ProgressFn) -> Reconst
             depths.append(estimator.predict(f, K.fx))
         poses = estimate_poses(frames, depths, K, progress)
         posed = sum(p is not None for p in poses)
+        if use_splats:
+            progress(56, "Training Gaussian splats on the GPU")
+            work = out_path.parent / f"{out_path.stem}_splat"
+            res = train_splats(work, frames, depths, poses, K, progress, 56, 98)
+            if res and "error" not in res:
+                return _splat_result(res, out_path, len(frames), estimator, warnings)
+            warnings.append("Gaussian splat training failed" + (f" ({res['error']})" if res else "")
+                            + "; showing the fused point cloud instead.")
         if posed < 2:
             warnings.append("Could not register enough keyframes (too little texture or motion); using the sharpest frame only.")
         progress(82, f"Fusing {posed} registered views")

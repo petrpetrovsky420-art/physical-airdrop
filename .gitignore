@@ -2,6 +2,7 @@
 __pycache__/
 *.pyc
 backend/.venv/
+backend/.venv-splat/
 backend/data/
 .pytest_cache/
 # Node

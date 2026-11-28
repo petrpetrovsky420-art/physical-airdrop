@@ -208,6 +208,8 @@ export class AirdropExperience {
       case 'dropping': {
         const k = Math.min(1, (t - this.animStart) / DROP_DURATION);
         u.uTransition.value = k; // shader applies the ease-out cubic
+        // Last stretch: particles dissolve into the Gaussian splats.
+        this.setSplatMix(THREE.MathUtils.smoothstep(k, 0.72, 1.0));
         if (k >= 1) {
           this.state = 'placed';
           this.hud.placed(true);
@@ -231,6 +233,7 @@ export class AirdropExperience {
 
   private enterPreview(): void {
     const u = this.cloud.uniforms;
+    this.setSplatMix(0);
     this.animStart = this.elapsed();
     this.animFrom = u.uTransition.value;
     if (this.state !== 'ungrabbing') {
@@ -279,8 +282,21 @@ export class AirdropExperience {
     this.needsPlacement = false;
   }
 
+  /** 0 = particles only, 1 = Gaussian splats only (when the scene has them). */
+  private setSplatMix(m: number): void {
+    const splat = this.cloud.splat;
+    if (!splat) m = 0;
+    if (splat) {
+      splat.visible = m > 0.001;
+      splat.opacity = m;
+    }
+    this.cloud.uniforms.uAlpha.value = 1 - m;
+    this.cloud.points.material.visible = m < 0.999;
+  }
+
   private startGrab(): void {
     const u = this.cloud.uniforms;
+    this.setSplatMix(0);
     this.animStart = this.elapsed();
     this.animFrom = u.uTransition.value;
     u.uArc.value = 0;

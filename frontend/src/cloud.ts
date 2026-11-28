@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js';
+import { PackedSplats, SplatMesh } from '@sparkjsdev/spark';
 import { fragmentShader, vertexShader } from './shaders';
 
 export interface CloudUniforms {
@@ -19,6 +20,7 @@ export interface CloudUniforms {
   uCamPos: THREE.IUniform<THREE.Vector3>;
   uRevealRadius: THREE.IUniform<number>;
   uNeon: THREE.IUniform<number>;
+  uAlpha: THREE.IUniform<number>;
 }
 
 /** A reconstructed scene rendered as GPU particles with the AirDrop transition shader. */
@@ -32,6 +34,8 @@ export class AirdropCloud {
   anchor: 'camera' | 'center' = 'center';
   /** Height of the original photo camera above the floor (m), when known: enables the photo card preview. */
   cameraHeight: number | null = null;
+  /** Gaussian-splat version of the scene (soft, gap-free), shown once the scene has landed. */
+  splat: SplatMesh | null = null;
 
   constructor(geometry: THREE.BufferGeometry, pointSize: number) {
     const n = geometry.getAttribute('position').count;
@@ -77,6 +81,7 @@ export class AirdropCloud {
       uCamPos: { value: new THREE.Vector3() },
       uRevealRadius: { value: 4 },
       uNeon: { value: 0.15 },
+      uAlpha: { value: 1 },
     };
     const material = new THREE.ShaderMaterial({
       uniforms: this.uniforms,
@@ -89,6 +94,54 @@ export class AirdropCloud {
     this.points.frustumCulled = false;
   }
 
+  /**
+   * Build Gaussian splats from the points themselves: one isotropic Gaussian per point, sized from
+   * its splat diameter so neighbours overlap into a continuous surface.
+   */
+  async buildSplats(maxSplats = 400_000): Promise<void> {
+    const g = this.points.geometry;
+    const pos = g.getAttribute('position');
+    const col = g.getAttribute('aColor');
+    const size = g.getAttribute('aSize');
+    const n = pos.count;
+    const step = n > maxSplats ? n / maxSplats : 1;
+    const c = new THREE.Vector3();
+    const sc = new THREE.Vector3();
+    const q = new THREE.Quaternion();
+    const color = new THREE.Color();
+    const packed = new PackedSplats({
+      maxSplats: Math.ceil(n / step),
+      construct: (splats) => {
+        for (let f = 0; f < n; f += step) {
+          const i = Math.floor(f);
+          c.set(pos.getX(i), pos.getY(i), pos.getZ(i));
+          const sigma = size.getX(i) * 0.42 * Math.sqrt(step);
+          sc.set(sigma, sigma, sigma);
+          color.setRGB(col.getX(i), col.getY(i), col.getZ(i)); // raw sRGB values, like the PLY colours
+          splats.pushSplat(c, sc, q, 0.92, color);
+        }
+      },
+    });
+    await packed.initialized;
+    this.attachSplat(new SplatMesh({ packedSplats: packed }));
+  }
+
+  /** Use a trained 3DGS .ply (video mode on the PC) instead of splats derived from the points. */
+  async loadSplatUrl(url: string): Promise<void> {
+    const mesh = new SplatMesh({ url });
+    await mesh.initialized;
+    this.attachSplat(mesh);
+  }
+
+  private attachSplat(mesh: SplatMesh): void {
+    this.splat?.removeFromParent();
+    this.splat = mesh;
+    mesh.visible = false;
+    mesh.opacity = 0;
+    // Child of the points so it shares every transform (holder scale, re-centring).
+    this.points.add(mesh);
+  }
+
   static async load(url: string, pointSize: number, onProgress?: (fraction: number) => void): Promise<AirdropCloud> {
     const loader = new PLYLoader();
     loader.setCustomPropertyNameMapping({ aSize: ['size'] });
@@ -99,6 +152,8 @@ export class AirdropCloud {
   }
 
   dispose(): void {
+    this.splat?.removeFromParent();
+    (this.splat as unknown as { dispose?: () => void } | null)?.dispose?.();
     this.points.geometry.dispose();
     this.points.material.dispose();
   }

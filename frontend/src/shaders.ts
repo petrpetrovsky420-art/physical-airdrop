@@ -148,9 +148,14 @@ void main() {
 `;
 
 export const fragmentShader = /* glsl */ `
+uniform float uAlpha; // < 1: dissolve (screen-door) while the Gaussian splats fade in
 varying vec3 vColor;
 varying float vGlow;
 void main() {
+  if (uAlpha < 0.999) {
+    float h = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+    if (h > uAlpha) discard;
+  }
   vec2 p = gl_PointCoord * 2.0 - 1.0;
   float r2 = dot(p, p);
   if (r2 > 1.0) discard;

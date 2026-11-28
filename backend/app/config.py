@@ -53,6 +53,12 @@ class Settings:
 
     video_min_keyframes: int = _env_int("AIRDROP_VIDEO_MIN_KEYFRAMES", 12)
     video_max_keyframes: int = _env_int("AIRDROP_VIDEO_MAX_KEYFRAMES", 20)
+    # Gaussian splats for video (needs backend/.venv-splat, see README)
+    splat_enabled: bool = os.environ.get("AIRDROP_SPLAT", "1") != "0"
+    splat_iterations: int = _env_int("AIRDROP_SPLAT_ITERS", 4000)
+    splat_max_side: int = _env_int("AIRDROP_SPLAT_MAX_SIDE", 640)
+    splat_max_gaussians: int = _env_int("AIRDROP_SPLAT_MAX_GAUSSIANS", 450_000)
+    splat_timeout_s: int = _env_int("AIRDROP_SPLAT_TIMEOUT", 1800)
     voxel_size_m: float = _env_float("AIRDROP_VOXEL_SIZE", 0.01)
 
     @property

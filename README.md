@@ -110,6 +110,28 @@ Wi-Fi setup on the PC (one time):
 3. Allow inbound TCP 8443 in the PC firewall (private networks).
 The backend answers Chrome's Private Network Access preflight, so the Pages app may call the LAN PC.
 
+## Gaussian splats
+
+- **Photos** (PC and phone): every point becomes a soft Gaussian splat in the browser
+  ([Spark](https://sparkjs.dev)); the particle effect dissolves into the splats when the scene lands.
+- **Video** (PC, NVIDIA GPU): keyframes -> COLMAP poses (pycolmap) -> metric scale from the depth
+  model -> dense init from the depth maps -> 3D Gaussian Splatting training with gsplat
+  (`backend/splat/train_splat.py`, ~4000 iterations, a few minutes on a 4 GB card). The phone downloads
+  a `.splat` file. Without the splat environment, video falls back to the fused point cloud.
+
+The trainer runs in its own Python 3.10 environment because gsplat ships prebuilt Windows CUDA wheels
+only for Python 3.10:
+```powershell
+cd backend
+.venv\Scripts\python -m pip install uv
+.venv\Scripts\python -m uv venv --python 3.10 .venv-splat
+.venv\Scripts\python -m uv pip install --python .venv-splat\Scripts\python.exe torch==2.4.1 --index-url https://download.pytorch.org/whl/cu124
+.venv\Scripts\python -m uv pip install --python .venv-splat\Scripts\python.exe gsplat --index-url https://docs.gsplat.studio/whl/pt24cu124
+.venv\Scripts\python -m uv pip install --python .venv-splat\Scripts\python.exe "numpy<2" opencv-python-headless pycolmap
+```
+Settings: `AIRDROP_SPLAT=0` disables, `AIRDROP_SPLAT_ITERS` (4000), `AIRDROP_SPLAT_MAX_SIDE` (640),
+`AIRDROP_SPLAT_MAX_GAUSSIANS` (450000). Self-test: `python splat/make_synthetic.py work && python splat/train_splat.py work`.
+
 ## Project layout
 
 ```
