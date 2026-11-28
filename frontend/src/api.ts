@@ -25,10 +25,35 @@ export interface Health {
   depth_model: string;
 }
 
-const api = (path: string) => new URL(path.replace(/^\//, ''), new URL('./', location.href)).toString();
+const SERVER_KEY = 'airdrop.server';
+
+/** PC server base URL ('' = same origin, i.e. the page is served by the PC itself). */
+export function getServer(): string {
+  try {
+    return localStorage.getItem(SERVER_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function setServer(url: string): void {
+  try {
+    if (url) localStorage.setItem(SERVER_KEY, url.trim().replace(/\/+$/, ''));
+    else localStorage.removeItem(SERVER_KEY);
+  } catch {
+    /* storage unavailable: setting lasts for this page only */
+  }
+}
+
+/** Absolute URL of a server path (API, WebSocket or /outputs file). */
+export const api = (path: string) => {
+  const base = getServer();
+  const root = base ? `${base}/` : new URL('./', location.href).toString();
+  return new URL(path.replace(/^\//, ''), root).toString();
+};
 
 export async function health(): Promise<Health> {
-  const r = await fetch(api('/api/health'));
+  const r = await fetch(api('/api/health'), { signal: AbortSignal.timeout(4000) });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.json();
 }
@@ -87,7 +112,7 @@ export function watchJob(jobId: string, onUpdate: (s: JobSnapshot) => void): { p
     };
     try {
       const url = new URL(api(`/ws/${jobId}`));
-      url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
       ws = new WebSocket(url);
       ws.onmessage = (ev) => {
         const s: JobSnapshot = JSON.parse(ev.data);

@@ -58,3 +58,8 @@ h2 { margin: 0 0 12px; font-size: 20px; }
   background: rgba(0, 0, 0, 0.8); padding: 10px 16px; border-radius: 12px; font-size: 14px; max-width: 90%; text-align: center; }
 .debug { position: fixed; left: 8px; right: 8px; top: 96px; margin: 0; padding: 6px 8px; font: 11px/1.35 ui-monospace, monospace;
   background: rgba(0, 0, 0, 0.6); color: #9fffcf; border-radius: 8px; white-space: pre-wrap; pointer-events: none; }
+.settings { margin-top: 14px; font-size: 14px; }
+.settings summary { cursor: pointer; color: var(--muted); }
+.settings .row { display: flex; gap: 8px; }
+.settings input { flex: 1; min-width: 0; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.14); color: var(--text);
+  border-radius: 10px; padding: 8px 10px; font: inherit; }

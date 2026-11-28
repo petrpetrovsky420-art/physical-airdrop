@@ -1,0 +1,15 @@
+{
+  "name": "Physical AirDrop",
+  "short_name": "AirDrop 3D",
+  "description": "Turn a photo into a 3D scene, grab it with a pinch and drop it life-size on your floor.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#05070a",
+  "theme_color": "#05070a",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

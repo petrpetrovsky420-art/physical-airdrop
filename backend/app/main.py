@@ -13,7 +13,8 @@ from typing import Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi import Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import settings
@@ -45,6 +46,19 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Physical AirDrop backend", version="0.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+@app.middleware("http")
+async def private_network_access(request: Request, call_next):
+    """Let the installed web app (served from the internet, e.g. GitHub Pages) reach this PC on the LAN.
+
+    Chrome's Private/Local Network Access sends `Access-Control-Request-Private-Network: true` on the
+    CORS preflight and requires this opt-in header in the answer.
+    """
+    response = await call_next(request)
+    if request.headers.get("access-control-request-private-network") == "true":
+        response.headers["Access-Control-Allow-Private-Network"] = "true"
+    return response
 
 
 @app.get("/api/health")
@@ -129,6 +143,15 @@ async def job_ws(ws: WebSocket, job_id: str) -> None:
         pass
     finally:
         jobs.unsubscribe(job, q)
+
+
+@app.get("/ca.crt")
+def ca_cert() -> FileResponse:
+    """Local CA certificate: install it on the phone once so https://<PC-IP>:8443 is trusted over Wi-Fi."""
+    path = settings.certs_dir / "ca.crt"
+    if not path.exists():
+        raise HTTPException(404, "No local CA generated")
+    return FileResponse(path, media_type="application/x-x509-ca-cert", filename="physical-airdrop-ca.crt")
 
 
 settings.outputs_dir.mkdir(parents=True, exist_ok=True)

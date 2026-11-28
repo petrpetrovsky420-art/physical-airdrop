@@ -110,3 +110,11 @@ def test_edge_mask_removes_discontinuity():
     d[:, 25:] = 4.0
     m = depth_edge_mask(d, 0.06)
     assert not m[:, 23:27].any() and m[:, :20].all() and m[:, 30:].all()
+
+
+def test_private_network_preflight(client):
+    r = client.options("/api/health", headers={
+        "Origin": "https://example.github.io", "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Private-Network": "true"})
+    assert r.headers.get("access-control-allow-private-network") == "true"
+    assert r.headers.get("access-control-allow-origin") in ("*", "https://example.github.io")

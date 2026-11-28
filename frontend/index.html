@@ -5,6 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#05070a" />
     <title>Physical AirDrop</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   </head>
   <body>
     <video id="camera" playsinline muted autoplay></video>
@@ -21,6 +24,11 @@
           <button id="demo-btn" class="btn">🪑 Instant demo (park bench)</button>
         </div>
         <p id="server-status" class="muted">Connecting to PC…</p>
+        <details class="settings">
+          <summary>PC over Wi-Fi (better quality + video)</summary>
+          <p class="muted small">Start the PC app, then enter the address it prints, e.g. https://192.168.1.20:8443. Leave empty to process photos on the phone.</p>
+          <div class="row"><input id="server-input" type="url" inputmode="url" placeholder="https://192.168.1.20:8443" /><button id="server-save" class="btn small">Save</button></div>
+        </details>
       </section>
 
       <section id="progress" class="panel hidden">

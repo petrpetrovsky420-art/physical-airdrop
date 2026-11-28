@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import './style.css';
 import { AirdropExperience, type AirdropState } from './airdrop';
-import { health, submitJob, watchJob, type JobSnapshot, type Mode } from './api';
+import { api, getServer, health, setServer, submitJob, watchJob, type JobSnapshot, type Mode } from './api';
+import { buildBenchGeometry } from './local/demo';
+import { reconstructPhotoLocally } from './local/reconstruct';
 import type { ARBackend } from './backend-types';
 import { AirdropCloud } from './cloud';
 import { FallbackBackend } from './fallback';
@@ -44,21 +46,83 @@ let currentJob: ReturnType<typeof watchJob> | null = null;
 let experience: AirdropExperience | null = null;
 let backend: ARBackend | null = null;
 let xrSupported = false;
+let serverOk = false;
 
-void (async () => {
+async function checkServer(): Promise<void> {
+  $('server-status').textContent = 'Looking for the PC…';
   try {
     const h = await health();
     const gpu = h.device.device === 'cpu' ? 'CPU' : h.device.device.toUpperCase();
     const depth = h.device.torch_available && h.device.transformers_available ? 'neural depth' : 'heuristic depth (no torch)';
+    serverOk = true;
     $('server-status').textContent = `Connected to PC · ${gpu} · ${depth}`;
   } catch {
-    $('server-status').textContent = 'PC server not reachable. Check the USB / Wi-Fi connection.';
+    serverOk = false;
+    $('server-status').textContent = 'No PC connected: photos are turned into 3D on the phone. Video needs the PC.';
   }
+}
+
+void (async () => {
+  $<HTMLInputElement>('server-input').value = getServer();
+  await checkServer();
   xrSupported = !forceFallback && (await XRBackend.isSupported());
 })();
+$('server-save').addEventListener('click', () => {
+  setServer($<HTMLInputElement>('server-input').value);
+  void checkServer();
+});
 
 // ---- capture / upload ------------------------------------------------------------------------
+function showReady(info: string, warnings: string[]): void {
+  $('ready-info').textContent = info;
+  $('ready-warnings').innerHTML = '';
+  for (const w of warnings) {
+    const li = document.createElement('li');
+    li.textContent = w;
+    $('ready-warnings').appendChild(li);
+  }
+  $('ar-support').textContent = xrSupported
+    ? 'Native WebXR AR with floor detection.'
+    : 'WebXR AR is not available here (needs Chrome on an ARCore phone with "Google Play Services for AR"). ' +
+      'Starting preview mode instead: camera + gyroscope with a virtual floor 1.4 m below the phone.';
+  show('ready');
+}
+
+/** No PC: demo is generated and photos are reconstructed in the browser. */
+async function runLocal(mode: Mode, file: File | null): Promise<void> {
+  show('progress');
+  $('progress-title').textContent = mode === 'demo' ? 'Generating demo scene…' : 'Turning the photo into 3D on the phone…';
+  setProgress(0, '');
+  try {
+    cloud?.dispose();
+    cloud = null;
+    if (mode === 'demo') {
+      const t0 = performance.now();
+      cloud = new AirdropCloud(buildBenchGeometry(), 0.012);
+      cloud.anchor = 'center';
+      const n = cloud.points.geometry.getAttribute('position').count;
+      showReady(`${n.toLocaleString()} points · demo: park bench · ${((performance.now() - t0) / 1000).toFixed(1)}s on phone`, []);
+      return;
+    }
+    const r = await reconstructPhotoLocally(file!, setProgress, params.has('mockdepth'));
+    cloud = new AirdropCloud(r.geometry, r.pointSize);
+    cloud.anchor = 'camera';
+    showReady(`${r.numPoints.toLocaleString()} points · ${r.method} · ${r.seconds}s on phone`, r.warnings);
+  } catch (err) {
+    console.error(err);
+    toast((err as Error).message, 7000);
+    show('home');
+  }
+}
+
 async function runJob(mode: Mode, file: File | null): Promise<void> {
+  if (!serverOk) {
+    if (mode === 'video') {
+      toast('Video needs the PC. Connect it over Wi-Fi (settings below) or use a photo.', 6000);
+      return;
+    }
+    return runLocal(mode, file);
+  }
   show('progress');
   $('progress-title').textContent = mode === 'demo' ? 'Generating demo scene…' : 'Uploading to PC…';
   setProgress(0, '');
@@ -73,21 +137,10 @@ async function runJob(mode: Mode, file: File | null): Promise<void> {
     currentJob = null;
     $('progress-title').textContent = 'Downloading point cloud…';
     cloud?.dispose();
-    cloud = await AirdropCloud.load(done.url!, done.result!.point_size, (f) => setProgress(f * 100, 'Downloading .ply'));
+    cloud = await AirdropCloud.load(api(done.url!), done.result!.point_size, (f) => setProgress(f * 100, 'Downloading .ply'));
     const r = done.result!;
     cloud.anchor = r.anchor === 'camera' ? 'camera' : 'center';
-    $('ready-info').textContent = `${r.num_points.toLocaleString()} points · ${r.method} · ${r.seconds}s on PC`;
-    $('ready-warnings').innerHTML = '';
-    for (const w of r.warnings) {
-      const li = document.createElement('li');
-      li.textContent = w;
-      $('ready-warnings').appendChild(li);
-    }
-    $('ar-support').textContent = xrSupported
-      ? 'Native WebXR AR with floor detection.'
-      : 'WebXR AR is not available here (needs Chrome on an ARCore phone with "Google Play Services for AR"). ' +
-        'Starting preview mode instead: camera + gyroscope with a virtual floor 1.4 m below the phone.';
-    show('ready');
+    showReady(`${r.num_points.toLocaleString()} points · ${r.method} · ${r.seconds}s on PC`, r.warnings);
   } catch (err) {
     currentJob = null;
     toast((err as Error).message, 6000);
@@ -235,3 +288,8 @@ window.addEventListener('resize', () => {
 });
 
 show('home');
+
+// Installable app (PWA): offline shell; only on secure origins.
+if ('serviceWorker' in navigator && window.isSecureContext && !params.has('nosw')) {
+  navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('[sw]', err));
+}

@@ -88,6 +88,28 @@ hot-reload dev server on :5173.
 The ✋ pill at the top shows hand-tracking state. If it stays on *looking for hand*, your phone's
 Chrome doesn't hand the AR camera image to the page (see *Known limitations*): use the button.
 
+## Phone-only app (no PC) and Wi-Fi to the PC
+
+The frontend also runs **without the PC**. Opened from GitHub Pages (or any HTTPS host), it can be
+installed as an app (Chrome menu → *Add to Home screen* / *Install app*).
+
+- **No PC reachable:** photos are turned into 3D **on the phone** (Depth-Anything-V2 small via
+  transformers.js, WebGPU when available, otherwise WASM). First use downloads the model (~25-50 MB)
+  and caches it. Lower resolution, no background fill. The demo bench works offline. Video needs the PC.
+- **PC reachable:** enter its address under *PC server (Wi-Fi)* on the home screen, e.g.
+  `https://192.168.1.20:8443`. Full quality, background fill and video are then done on the PC.
+
+Deployment: `.github/workflows/pages.yml` builds `frontend/` and publishes it on every push to
+`main` (repo Settings → Pages → Source: *GitHub Actions*).
+
+Wi-Fi setup on the PC (one time):
+1. Run the server in HTTPS mode (`start.ps1` / `./start.sh` without `-Http`). The certificate covers
+   the PC's LAN IPs.
+2. Install the local CA on the phone: open `https://<pc-ip>:8443/ca.crt` (or copy `certs/ca.crt`),
+   then Android *Settings → Security → Encryption & credentials → Install a certificate → CA certificate*.
+3. Allow inbound TCP 8443 in the PC firewall (private networks).
+The backend answers Chrome's Private Network Access preflight, so the Pages app may call the LAN PC.
+
 ## Project layout
 
 ```
