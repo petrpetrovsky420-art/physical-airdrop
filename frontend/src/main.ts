@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import './style.css';
 import { AirdropExperience, type AirdropState } from './airdrop';
-import { api, getServer, health, setServer, submitJob, watchJob, type JobSnapshot, type Mode } from './api';
+import { api, getServer, health, setServer, submitJob, watchJob, type JobResult, type JobSnapshot, type Mode } from './api';
 import { buildBenchGeometry } from './local/demo';
 import { reconstructPhotoLocally } from './local/reconstruct';
 import type { ARBackend } from './backend-types';
@@ -30,7 +30,7 @@ function toast(msg: string, ms = 3500): void {
 // ---- renderer --------------------------------------------------------------------------------
 const stage = $('stage');
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setClearColor(0x000000, 0);
 renderer.xr.enabled = true;
@@ -51,6 +51,8 @@ let experience: AirdropExperience | null = null;
 let backend: ARBackend | null = null;
 let xrSupported = false;
 let serverOk = false;
+const LAST_JOB_KEY = 'airdrop.lastJob';
+const RESUME_KEY = 'airdrop.resume';
 
 async function checkServer(): Promise<void> {
   $('server-status').textContent = 'Looking for the PC…';
@@ -70,6 +72,13 @@ void (async () => {
   $<HTMLInputElement>('server-input').value = getServer();
   await checkServer();
   xrSupported = !forceFallback && (await XRBackend.isSupported());
+  $('reopen-btn').classList.toggle('hidden', !(serverOk && lastJob()));
+  let resume = false;
+  try {
+    resume = sessionStorage.getItem(RESUME_KEY) === '1';
+    sessionStorage.removeItem(RESUME_KEY);
+  } catch { /* ignore */ }
+  if (resume && serverOk && lastJob()) await reopenLast();
 })();
 $('server-save').addEventListener('click', () => {
   setServer($<HTMLInputElement>('server-input').value);
@@ -135,6 +144,52 @@ async function prepareSplats(c: AirdropCloud, splatUrl?: string): Promise<void> 
   }
 }
 
+function lastJob(): { url: string; result: JobResult } | null {
+  try {
+    return JSON.parse(localStorage.getItem(LAST_JOB_KEY) ?? 'null');
+  } catch {
+    return null;
+  }
+}
+
+/** Download a finished PC scene (points + optional trained splats) and show it as ready. */
+async function loadPcResult(url: string, r: JobResult): Promise<void> {
+  show('progress');
+  $('progress-title').textContent = 'Downloading point cloud…';
+  cloud?.dispose();
+  cloud = null;
+  const c = await AirdropCloud.load(api(url), r.point_size, (f) => setProgress(f * 100, 'Downloading .ply'));
+  c.anchor = r.anchor === 'camera' ? 'camera' : 'center';
+  c.cameraHeight = typeof r.camera_height === 'number' ? r.camera_height : null;
+  if (Array.isArray(r.camera_forward)) c.cameraForward.fromArray(r.camera_forward as number[]);
+  await prepareSplats(c, typeof r.splat_url === 'string' ? api(r.splat_url) : undefined);
+  cloud = c;
+  showReady(`${r.num_points.toLocaleString()} points · ${r.method} · ${r.seconds}s on PC`, r.warnings);
+}
+
+async function reopenLast(): Promise<void> {
+  const last = lastJob();
+  if (!last) return;
+  try {
+    await loadPcResult(last.url, last.result);
+  } catch (err) {
+    toast(`Could not reopen the last scene: ${(err as Error).message}`, 6000);
+    show('home');
+  }
+}
+
+// The phone can drop the WebGL context when it runs out of graphics memory (or the app was in the
+// background). Reload cleanly and reopen the last PC scene, so nothing has to be recorded again.
+renderer.domElement.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  toast('Graphics memory ran out: reloading and reopening the scene…', 4000);
+  try {
+    sessionStorage.setItem(RESUME_KEY, '1');
+  } catch { /* ignore */ }
+  void XRBackend.endActive();
+  setTimeout(() => location.reload(), 800);
+});
+
 async function runJob(mode: Mode, file: File | null): Promise<void> {
   if (!serverOk) {
     if (mode === 'video') {
@@ -155,15 +210,10 @@ async function runJob(mode: Mode, file: File | null): Promise<void> {
     const done = await job.promise;
     if (currentJob !== job) return; // user pressed Back
     currentJob = null;
-    $('progress-title').textContent = 'Downloading point cloud…';
-    cloud?.dispose();
-    cloud = await AirdropCloud.load(api(done.url!), done.result!.point_size, (f) => setProgress(f * 100, 'Downloading .ply'));
-    const r = done.result!;
-    cloud.anchor = r.anchor === 'camera' ? 'camera' : 'center';
-    cloud.cameraHeight = typeof r.camera_height === 'number' ? r.camera_height : null;
-    if (Array.isArray(r.camera_forward)) cloud.cameraForward.fromArray(r.camera_forward as number[]);
-    await prepareSplats(cloud, typeof r.splat_url === 'string' ? api(r.splat_url) : undefined);
-    showReady(`${r.num_points.toLocaleString()} points · ${r.method} · ${r.seconds}s on PC`, r.warnings);
+    await loadPcResult(done.url!, done.result!);
+    try {
+      localStorage.setItem(LAST_JOB_KEY, JSON.stringify({ url: done.url, result: done.result }));
+    } catch { /* storage unavailable */ }
   } catch (err) {
     currentJob = null;
     toast((err as Error).message, 6000);
@@ -186,6 +236,7 @@ function onFile(input: HTMLInputElement, mode: Mode): void {
 onFile($<HTMLInputElement>('photo-input'), 'photo');
 onFile($<HTMLInputElement>('video-input'), 'video');
 $('demo-btn').addEventListener('click', () => void runJob('demo', null));
+$('reopen-btn').addEventListener('click', () => void reopenLast());
 $('cancel-btn').addEventListener('click', () => {
   currentJob?.cancel();
   currentJob = null;

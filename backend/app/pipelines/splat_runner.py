@@ -54,7 +54,10 @@ def train_splats(work: Path, frames: list[np.ndarray], depths: list[np.ndarray],
     log.info("splat trainer: %s", " ".join(cmd))
     tail: list[str] = []
     try:
+        # UTF-8 both ways: on Windows the default console code page garbles "·" in progress messages.
+        env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=str(BACKEND),
+                                encoding="utf-8", errors="replace", env=env,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         assert proc.stdout is not None
         for line in proc.stdout:

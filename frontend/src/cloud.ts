@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js';
-import { PackedSplats, SplatMesh } from '@sparkjsdev/spark';
+import { PackedSplats, SplatFileType, SplatMesh } from '@sparkjsdev/spark';
 import { fragmentShader, vertexShader } from './shaders';
 
 export interface CloudUniforms {
@@ -102,7 +102,7 @@ export class AirdropCloud {
    * Build Gaussian splats from the points themselves: one isotropic Gaussian per point, sized from
    * its splat diameter so neighbours overlap into a continuous surface.
    */
-  async buildSplats(maxSplats = 400_000): Promise<void> {
+  async buildSplats(maxSplats = 200_000): Promise<void> {
     const g = this.points.geometry;
     const pos = g.getAttribute('position');
     const col = g.getAttribute('aColor');
@@ -131,8 +131,14 @@ export class AirdropCloud {
   }
 
   /** Use a trained 3DGS .ply (video mode on the PC) instead of splats derived from the points. */
-  async loadSplatUrl(url: string): Promise<void> {
-    const mesh = new SplatMesh({ url });
+  async loadSplatUrl(url: string, maxSplats = 150_000): Promise<void> {
+    // The trainer writes the most important (big, opaque) splats first, so a phone-sized budget is
+    // simply the first N records (32 bytes each) of the .splat file.
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`splat download failed: ${res.status}`);
+    let bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.byteLength > maxSplats * 32) bytes = bytes.slice(0, maxSplats * 32);
+    const mesh = new SplatMesh({ fileBytes: bytes, fileType: SplatFileType.SPLAT, fileName: 'scene.splat' });
     await mesh.initialized;
     this.attachSplat(mesh);
   }
