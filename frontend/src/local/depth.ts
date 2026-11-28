@@ -15,7 +15,6 @@ type Estimator = (canvas: HTMLCanvasElement) => Promise<{ data: Float32Array; wi
 
 // Metric (indoor) model first: true metres, so 1:1 scale is right. Relative model as fallback.
 const MODELS: { id: string; metric: boolean }[] = [
-  { id: 'onnx-community/depth-anything-v2-metric-indoor-small', metric: true },
   { id: 'onnx-community/depth-anything-v2-small', metric: false },
 ];
 
@@ -113,12 +112,14 @@ export async function estimateDepth(canvas: HTMLCanvasElement, focal: number, pr
   let d = bilinearResize(raw.data, raw.width, raw.height, w, h);
   if (!m.metric) {
     // Relative models output affine-invariant disparity: map to depth with a median of ~2.5 m.
+    // Offset by 5 % of the disparity range so the farthest pixels don't blow up to infinity.
     const lo = percentile(d, 1);
+    const eps = Math.max(0.05 * (percentile(d, 99) - lo), 1e-3);
     const depth = new Float32Array(d.length);
-    for (let i = 0; i < d.length; i++) depth[i] = 1 / Math.max(d[i] - lo, 1e-3);
+    for (let i = 0; i < d.length; i++) depth[i] = 1 / Math.max(d[i] - lo + eps, eps);
     const med = percentile(depth, 50);
     const k = 2.5 / med;
-    for (let i = 0; i < depth.length; i++) depth[i] = Math.min(50, depth[i] * k);
+    for (let i = 0; i < depth.length; i++) depth[i] = Math.min(15, depth[i] * k);
     d = depth;
   }
   return { width: w, height: h, data: d, model: `${m.id.split('/')[1]} (${m.metric ? 'metric' : 'relative'}, ${m.device}, on phone)` };
