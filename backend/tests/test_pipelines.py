@@ -119,3 +119,18 @@ def test_private_network_preflight(client):
     assert r.status_code == 200, r.text
     assert r.headers.get("access-control-allow-private-network") == "true"
     assert r.headers.get("access-control-allow-origin") in ("*", "https://example.github.io")
+
+
+def test_scenes_lists_finished_jobs(client):
+    import time
+    r = client.post("/api/reconstruct", data={"mode": "demo"})
+    job_id = r.json()["job_id"]
+    for _ in range(100):
+        s = client.get(f"/api/jobs/{job_id}").json()
+        if s["status"] in ("done", "error"):
+            break
+        time.sleep(0.1)
+    assert s["status"] == "done"
+    scenes = client.get("/api/scenes").json()
+    assert scenes and scenes[0]["url"].endswith(f"{job_id}.ply")
+    assert scenes[0]["result"]["num_points"] > 0

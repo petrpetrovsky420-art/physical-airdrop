@@ -72,13 +72,14 @@ void (async () => {
   $<HTMLInputElement>('server-input').value = getServer();
   await checkServer();
   xrSupported = !forceFallback && (await XRBackend.isSupported());
-  $('reopen-btn').classList.toggle('hidden', !(serverOk && lastJob()));
+  const hasScene = serverOk && !!(await latestScene());
+  $('reopen-btn').classList.toggle('hidden', !hasScene);
   let resume = false;
   try {
     resume = sessionStorage.getItem(RESUME_KEY) === '1';
     sessionStorage.removeItem(RESUME_KEY);
   } catch { /* ignore */ }
-  if (resume && serverOk && lastJob()) await reopenLast();
+  if (resume && hasScene) await reopenLast();
 })();
 $('server-save').addEventListener('click', () => {
   setServer($<HTMLInputElement>('server-input').value);
@@ -167,8 +168,20 @@ async function loadPcResult(url: string, r: JobResult): Promise<void> {
   showReady(`${r.num_points.toLocaleString()} points · ${r.method} · ${r.seconds}s on PC`, r.warnings);
 }
 
+/** Newest finished scene on the PC (survives PC restarts), else the one remembered on this phone. */
+async function latestScene(): Promise<{ url: string; result: JobResult } | null> {
+  try {
+    const r = await fetch(api('/api/scenes?limit=1'), { signal: AbortSignal.timeout(4000) });
+    if (r.ok) {
+      const list = await r.json();
+      if (Array.isArray(list) && list.length) return list[0];
+    }
+  } catch { /* older PC version or offline */ }
+  return lastJob();
+}
+
 async function reopenLast(): Promise<void> {
-  const last = lastJob();
+  const last = await latestScene();
   if (!last) return;
   try {
     await loadPcResult(last.url, last.result);

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 import traceback
@@ -99,6 +100,11 @@ class JobManager:
                     "seconds": round(time.perf_counter() - t0, 2), **result.extra,
                 }
                 job.result_url = f"{self.prefix}/{Path(result.ply_path).name}"
+                try:  # keep the metadata next to the .ply so the scene can be reopened after a restart
+                    Path(result.ply_path).with_suffix(".json").write_text(
+                        json.dumps({"url": job.result_url, "result": job.result}), encoding="utf-8")
+                except OSError:
+                    log.warning("could not save scene metadata for %s", job.id)
                 job.status, job.progress, job.message = "done", 100.0, "Ready"
                 log.info("job %s done in %.2fs: %s", job.id, job.result["seconds"], result.method)
             except Exception as exc:  # noqa: BLE001 - report every failure to the phone

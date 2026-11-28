@@ -6,6 +6,7 @@ the phone needs: one `adb reverse tcp:8443 tcp:8443` on Android, or the PC's LAN
 from __future__ import annotations
 
 import asyncio
+import json
 import inspect
 import logging
 from contextlib import asynccontextmanager
@@ -115,6 +116,27 @@ def _ensure_heif_support() -> None:
         register_heif_opener()
     except ImportError:
         log.warning("HEIC upload received but pillow-heif is not installed (pip install pillow-heif)")
+
+
+@app.get("/api/scenes")
+def scenes(limit: int = 10) -> list[dict]:
+    """Finished scenes on disk, newest first ({url, result}), so the phone can reopen one without re-recording."""
+    out = []
+    for ply in sorted(settings.outputs_dir.glob("*.ply"), key=lambda p: p.stat().st_mtime, reverse=True)[:limit]:
+        meta = ply.with_suffix(".json")
+        if meta.exists():
+            try:
+                out.append(json.loads(meta.read_text(encoding="utf-8")))
+                continue
+            except ValueError:
+                pass
+        # Older scene without metadata: enough to view it (no photo card).
+        result = {"num_points": 0, "point_size": 0.01, "method": "saved scene", "warnings": [], "seconds": 0,
+                  "anchor": "camera"}
+        if ply.with_suffix(".splat").exists():
+            result["splat_url"] = f"/outputs/{ply.stem}.splat"
+        out.append({"url": f"/outputs/{ply.name}", "result": result})
+    return out
 
 
 @app.get("/api/jobs/{job_id}")
