@@ -161,7 +161,8 @@ export class AirdropExperience {
 
     switch (this.state) {
       case 'preview':
-        if (this.needsPlacement) this.placeMiniature(cam);
+        if (this.isCard()) this.followCard(cam);
+        else if (this.needsPlacement) this.placeMiniature(cam);
         if (pinchedNow) this.startGrab();
         break;
       case 'placed':
@@ -198,7 +199,8 @@ export class AirdropExperience {
         break;
       }
       case 'ungrabbing': {
-        if (this.needsPlacement) this.placeMiniature(cam);
+        if (this.isCard()) this.followCard(cam);
+        else if (this.needsPlacement) this.placeMiniature(cam);
         u.uHand.value.copy(this.handWorld);
         const k = Math.min(1, (t - this.animStart) / GRAB_DURATION);
         u.uTransition.value = this.animFrom + (1 - this.animFrom) * k;
@@ -248,6 +250,7 @@ export class AirdropExperience {
       u.uFlat.value = 1;
       u.uFlatDepth.value = CARD_DEPTH;
       u.uCamPos.value.copy(camPos);
+      u.uCamFwd.value.copy(this.cloud.cameraForward);
       const s = CARD_WIDTH / (2 * CARD_DEPTH * Math.tan((33 * Math.PI) / 180));
       this.holder.scale.setScalar(s);
       u.uModelScale.value = s;
@@ -292,6 +295,31 @@ export class AirdropExperience {
     }
     this.cloud.uniforms.uAlpha.value = 1 - m;
     this.cloud.points.material.visible = m < 0.999;
+  }
+
+  private isCard(): boolean {
+    return this.cloud.uniforms.uFlat.value > 0.5;
+  }
+
+  /**
+   * The photo card floats ~45 cm in front of the phone, slightly low, always turned towards you
+   * (it lags a little behind the phone, like a held photo).
+   */
+  private followCard(cam: THREE.Camera): void {
+    cam.updateMatrixWorld();
+    cam.matrixWorld.decompose(this.tmpV, this.tmpQ, new THREE.Vector3());
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.tmpQ);
+    fwd.y = Math.max(-0.6, Math.min(0.3, fwd.y));
+    fwd.normalize();
+    const target = this.tmpV.clone().addScaledVector(fwd, 0.45);
+    target.y -= 0.06;
+    const snap = this.needsPlacement || this.holder.position.distanceTo(target) > 1.5;
+    this.holder.position.lerp(target, snap ? 1 : 0.12);
+    const yaw = Math.atan2(this.tmpV.x - this.holder.position.x, this.tmpV.z - this.holder.position.z);
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+    if (snap) this.holder.quaternion.copy(q);
+    else this.holder.quaternion.slerp(q, 0.15);
+    this.needsPlacement = false;
   }
 
   private startGrab(): void {

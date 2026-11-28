@@ -113,6 +113,7 @@ async function runLocal(mode: Mode, file: File | null): Promise<void> {
     cloud = new AirdropCloud(r.geometry, r.pointSize);
     cloud.anchor = 'camera';
     cloud.cameraHeight = r.cameraHeight;
+    cloud.cameraForward.fromArray(r.cameraForward);
     await prepareSplats(cloud);
     showReady(`${r.numPoints.toLocaleString()} points · ${r.method} · ${r.seconds}s on phone`, r.warnings);
   } catch (err) {
@@ -160,6 +161,7 @@ async function runJob(mode: Mode, file: File | null): Promise<void> {
     const r = done.result!;
     cloud.anchor = r.anchor === 'camera' ? 'camera' : 'center';
     cloud.cameraHeight = typeof r.camera_height === 'number' ? r.camera_height : null;
+    if (Array.isArray(r.camera_forward)) cloud.cameraForward.fromArray(r.camera_forward as number[]);
     await prepareSplats(cloud, typeof r.splat_url === 'string' ? api(r.splat_url) : undefined);
     showReady(`${r.num_points.toLocaleString()} points · ${r.method} · ${r.seconds}s on PC`, r.warnings);
   } catch (err) {

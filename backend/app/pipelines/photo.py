@@ -46,9 +46,35 @@ def rgbd_to_points(rgb: np.ndarray, depth: np.ndarray, K: Intrinsics) -> tuple[n
     """
     valid = depth_edge_mask(depth, settings.edge_threshold)
     valid &= (depth > 0.1) & (depth < settings.max_depth_m) & np.isfinite(depth)
-    pts = unproject(depth, K)[valid]
-    sizes = (1.5 * depth[valid] / K.fx).astype(np.float32)
-    return pts, rgb[valid], sizes, valid
+    P = unproject(depth, K)
+    base = 1.5 * depth / K.fx
+    sizes = np.maximum(base, 1.15 * surface_footprint(P, valid))
+    sizes = np.minimum(sizes, 6.0 * base)[valid].astype(np.float32)
+    return P[valid], rgb[valid], sizes, valid
+
+
+def surface_footprint(P: np.ndarray, valid: np.ndarray) -> np.ndarray:
+    """Per-pixel spacing to the nearest valid neighbour along x and along y (the larger of the two).
+
+    Surfaces seen at a grazing angle (floors, side walls) have rows far apart in 3D; sizing splats by
+    this spacing instead of the pixel footprint closes the stripes between rows.
+    """
+    big = np.float32(1e6)
+
+    def spacing(axis: int) -> np.ndarray:
+        d = np.linalg.norm(np.diff(P, axis=axis), axis=-1).astype(np.float32)
+        ok = np.logical_and(np.take(valid, range(0, P.shape[axis] - 1), axis=axis),
+                            np.take(valid, range(1, P.shape[axis]), axis=axis))
+        d = np.where(ok, d, big)
+        pad = [(0, 0), (0, 0)]
+        pad[axis] = (1, 0)
+        prev = np.pad(d, pad, constant_values=big)
+        pad[axis] = (0, 1)
+        nxt = np.pad(d, pad, constant_values=big)
+        return np.minimum(prev, nxt)
+
+    f = np.maximum(spacing(0), spacing(1))
+    return np.where(f >= big, 0.0, f).astype(np.float32)
 
 
 def run_photo(image_path: Path, out_path: Path, progress: ProgressFn) -> ReconstructionResult:
@@ -76,7 +102,7 @@ def run_photo(image_path: Path, out_path: Path, progress: ProgressFn) -> Reconst
 
     progress(85, "Levelling scene onto the floor")
     # Anchor at the original camera: dropping the scene puts you where the photo was taken.
-    pts, floor_found, cam_pos = align_to_floor(pts, anchor="camera", return_camera=True)
+    pts, floor_found, cam_pos, cam_fwd = align_to_floor(pts, anchor="camera", return_camera=True)
     n_total = len(pts)
     if n_total > settings.max_points:
         idx = np.random.default_rng(0).choice(n_total, settings.max_points, replace=False)
@@ -95,5 +121,6 @@ def run_photo(image_path: Path, out_path: Path, progress: ProgressFn) -> Reconst
         extra={"hfov_deg": round(hfov, 1), "image_size": [w, h], "median_depth_m": round(median_depth, 2),
                "floor_plane_found": floor_found, "neural_depth": estimator.neural,
                "visible_points": n_visible, "filled_points": n_total - n_visible, "anchor": "camera",
-               "camera_height": round(float(cam_pos[1]), 3)},
+               "camera_height": round(float(cam_pos[1]), 3),
+               "camera_forward": [round(float(v), 4) for v in cam_fwd]},
     )

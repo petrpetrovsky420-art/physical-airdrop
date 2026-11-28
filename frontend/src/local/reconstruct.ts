@@ -12,6 +12,8 @@ export interface LocalResult {
   pointSize: number;
   /** Height of the original camera above the floor (m); the camera is at x=z=0. */
   cameraHeight: number;
+  /** Viewing direction of the original camera in the levelled scene. */
+  cameraForward: [number, number, number];
   method: string;
   warnings: string[];
   seconds: number;
@@ -131,7 +133,21 @@ export async function reconstructPhotoLocally(file: File, progress: Progress, mo
       col[n * 3] = rgba[i * 4] / 255;
       col[n * 3 + 1] = rgba[i * 4 + 1] / 255;
       col[n * 3 + 2] = rgba[i * 4 + 2] / 255;
-      size[n] = (1.5 * z) / f;
+      // Grazing surfaces (floor, side walls): size by the 3D spacing to the nearest neighbour row/column.
+      const base = (1.5 * z) / f;
+      const good = (j: number) => ok[j] && d[j] > 0.1 && d[j] <= MAX_DEPTH;
+      const gap = (j: number, xj: number, yj: number) => {
+        const zj = d[j];
+        return Math.hypot(((xj - cx) / f) * zj - ((x - cx) / f) * z, ((yj - cy) / f) * zj - ((y - cy) / f) * z, zj - z);
+      };
+      let gx = Infinity;
+      let gy = Infinity;
+      if (x > 0 && good(i - 1)) gx = gap(i - 1, x - 1, y);
+      if (x < w - 1 && good(i + 1)) gx = Math.min(gx, gap(i + 1, x + 1, y));
+      if (y > 0 && good(i - w)) gy = gap(i - w, x, y - 1);
+      if (y < h - 1 && good(i + w)) gy = Math.min(gy, gap(i + w, x, y + 1));
+      const foot = Math.max(gx === Infinity ? 0 : gx, gy === Infinity ? 0 : gy);
+      size[n] = Math.min(Math.max(base, 1.15 * foot), 6 * base);
       n++;
     }
   }
@@ -164,6 +180,7 @@ export async function reconstructPhotoLocally(file: File, progress: Progress, mo
     numPoints: n,
     pointSize: 0.01,
     cameraHeight: -floorY,
+    cameraForward: (q ? new THREE.Vector3(0, 0, -1).applyQuaternion(q) : new THREE.Vector3(0, 0, -1)).toArray() as [number, number, number],
     method: `photo: ${depth.model}`,
     warnings,
     seconds: Math.round((performance.now() - t0) / 100) / 10,

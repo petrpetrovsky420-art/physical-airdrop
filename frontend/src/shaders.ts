@@ -78,6 +78,7 @@ uniform float uViewportHeight;
 uniform float uFlat;        // 1 = scene squashed into the flat photo it came from (the "card")
 uniform float uFlatDepth;   // distance of that photo plane from the camera (model units)
 uniform vec3 uCamPos;       // original photo camera in model space
+uniform vec3 uCamFwd;       // its viewing direction (the photo may have been taken looking down)
 uniform float uRevealRadius; // drop: radius (m) of the wave that grows the scene out of the landing point
 uniform float uNeon;        // 0 = particles keep the photo's colours, 1 = neon green cluster
 
@@ -98,9 +99,14 @@ void main() {
   vec3 p = position;
   float flatScale = 1.0;
   if (uFlat > 0.0) {
+    // Express the point in the photo camera's own frame, then project it onto an upright card.
+    vec3 f = normalize(uCamFwd);
+    vec3 r = normalize(cross(f, vec3(0.0, 1.0, 0.0)));
+    vec3 u = cross(r, f);
     vec3 rel = position - uCamPos;
-    float dz = max(-rel.z, 0.3);
-    vec3 flatP = uCamPos + vec3(rel.xy * (uFlatDepth / dz), -uFlatDepth);
+    vec3 rc = vec3(dot(rel, r), dot(rel, u), dot(rel, f));
+    float dz = max(rc.z, 0.3);
+    vec3 flatP = uCamPos + vec3(rc.xy * (uFlatDepth / dz), -uFlatDepth);
     p = mix(position, flatP, uFlat);
     flatScale = mix(1.0, uFlatDepth / dz, uFlat);
   }

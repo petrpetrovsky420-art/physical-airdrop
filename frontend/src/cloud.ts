@@ -18,6 +18,7 @@ export interface CloudUniforms {
   uFlat: THREE.IUniform<number>;
   uFlatDepth: THREE.IUniform<number>;
   uCamPos: THREE.IUniform<THREE.Vector3>;
+  uCamFwd: THREE.IUniform<THREE.Vector3>;
   uRevealRadius: THREE.IUniform<number>;
   uNeon: THREE.IUniform<number>;
   uAlpha: THREE.IUniform<number>;
@@ -34,6 +35,8 @@ export class AirdropCloud {
   anchor: 'camera' | 'center' = 'center';
   /** Height of the original photo camera above the floor (m), when known: enables the photo card preview. */
   cameraHeight: number | null = null;
+  /** Viewing direction of the original photo camera (levelled scene); the card is built along it. */
+  readonly cameraForward = new THREE.Vector3(0, 0, -1);
   /** Gaussian-splat version of the scene (soft, gap-free), shown once the scene has landed. */
   splat: SplatMesh | null = null;
 
@@ -79,6 +82,7 @@ export class AirdropCloud {
       uFlat: { value: 0 },
       uFlatDepth: { value: 1 },
       uCamPos: { value: new THREE.Vector3() },
+      uCamFwd: { value: new THREE.Vector3(0, 0, -1) },
       uRevealRadius: { value: 4 },
       uNeon: { value: 0.15 },
       uAlpha: { value: 1 },
