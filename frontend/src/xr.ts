@@ -21,6 +21,8 @@ export class XRBackend implements ARBackend {
   /** Hand occlusion: WebXR depth sensing (CPU), converted to metres in a small float texture. */
   depth: { texture: THREE.DataTexture; uvMatrix: THREE.Matrix4; width: number; height: number; valid: boolean } | null = null;
   private depthBuf: Float32Array | null = null;
+  /** Debug: depth at the depth-map centre and the nearest valid depth (m), plus map size/format. */
+  depthStats = '';
 
   private constructor(
     private readonly renderer: THREE.WebGLRenderer,
@@ -131,7 +133,16 @@ export class XRBackend implements ARBackend {
     const raw = sess.depthDataFormat === 'float32' ? new Float32Array(info.data) : new Uint16Array(info.data);
     const k = info.rawValueToMeters;
     const out = this.depthBuf!;
-    for (let i = 0; i < out.length; i++) out[i] = raw[i] * k;
+    let mn = 1e9;
+    for (let i = 0; i < out.length; i++) {
+      const m = raw[i] * k;
+      out[i] = m;
+      if (m > 0.05 && m < mn) mn = m;
+    }
+    const c = out[(h >> 1) * w + (w >> 1)];
+    const m = info.normDepthBufferFromNormView.matrix;
+    this.depthStats = `${w}x${h} ${sess.depthDataFormat} c=${c.toFixed(2)} min=${mn.toFixed(2)} ` +
+      `uv=[${[m[0], m[1], m[4], m[5], m[12], m[13]].map((v) => v.toFixed(2)).join(',')}]`;
     this.depth.texture.needsUpdate = true;
     this.depth.uvMatrix.fromArray(info.normDepthBufferFromNormView.matrix);
     const layer = this.session.renderState.baseLayer;

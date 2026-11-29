@@ -394,7 +394,7 @@ export class AirdropExperience {
       `cam ${f(c)} holder ${f(h)} s=${this.holder.scale.x.toFixed(3)} inScene=${!!this.holder.parent}\n` +
       `pts=${this.cloud.points.geometry.getAttribute('position').count} t=${u.uTransition.value.toFixed(2)} vh=${u.uViewportHeight.value} ` +
       `ps=${u.uPointSize.value.toFixed(4)} ms=${u.uModelScale.value.toFixed(3)} floor=${this.backend.floorHit ? f(this.backend.floorHit) : '-'}\n` +
-      `gl err=${gl.getError()} hand=${this.backend.handSourceInfo} depth=${this.backend.depth?.valid ? 'on' : 'off'}`;
+      `gl err=${gl.getError()} hand=${this.backend.handSourceInfo} depth=${this.backend.depth?.valid ? 'on' : 'off'} ${this.backend.depthStats ?? ''}`;
   }
 
   dispose(): void {

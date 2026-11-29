@@ -164,6 +164,7 @@ uniform mat4 uDepthUv;      // normDepthBufferFromNormView
 uniform float uDepthOn;
 uniform float uOccMax;
 uniform vec2 uViewport;     // framebuffer size in pixels
+uniform float uDepthViz;    // ?depthviz: tint points red where something real is within uOccMax
 varying vec3 vColor;
 varying float vGlow;
 varying float vViewZ;
@@ -173,7 +174,10 @@ void main() {
     vec2 nv = vec2(uv.x, 1.0 - uv.y); // normalized view coords: origin top-left, y down
     vec2 duv = (uDepthUv * vec4(nv, 0.0, 1.0)).xy;
     float real = texture2D(uDepth, duv).r;
-    if (real > 0.05 && real < uOccMax && real < vViewZ - 0.03) discard;
+    bool near = real > 0.05 && real < uOccMax;
+    if (uDepthViz > 0.5) {
+      if (near) { gl_FragColor = vec4(1.0, 0.1, 0.1, 1.0); return; }
+    } else if (near && real < vViewZ - 0.03) discard;
   }
   if (uAlpha < 0.999) {
     float h = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);

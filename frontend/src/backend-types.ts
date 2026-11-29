@@ -16,6 +16,7 @@ export interface ARBackend {
   viewCamera(): THREE.Camera;
   viewportHeight(): number;
   /** Real-world depth (metres) for occluding points by the user's hand; null when the phone has none. */
+  readonly depthStats?: string;
   readonly depth?: { texture: THREE.Texture; uvMatrix: THREE.Matrix4; width: number; height: number; valid: boolean } | null;
   end(): void;
 }
