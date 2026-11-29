@@ -129,13 +129,6 @@ export class AirdropExperience {
     this.backend.update(frame);
     const cam = this.backend.viewCamera();
     u.uViewportHeight.value = this.backend.viewportHeight();
-    const d = this.backend.depth;
-    u.uDepthOn.value = d && d.valid ? 1 : 0;
-    if (d && d.valid) {
-      u.uDepth.value = d.texture;
-      u.uDepthUv.value.copy(d.uvMatrix);
-      u.uViewport.value.set(d.width, d.height);
-    }
 
     // The particle cluster floats just in front of the phone.
     cam.updateMatrixWorld();
@@ -394,7 +387,7 @@ export class AirdropExperience {
       `cam ${f(c)} holder ${f(h)} s=${this.holder.scale.x.toFixed(3)} inScene=${!!this.holder.parent}\n` +
       `pts=${this.cloud.points.geometry.getAttribute('position').count} t=${u.uTransition.value.toFixed(2)} vh=${u.uViewportHeight.value} ` +
       `ps=${u.uPointSize.value.toFixed(4)} ms=${u.uModelScale.value.toFixed(3)} floor=${this.backend.floorHit ? f(this.backend.floorHit) : '-'}\n` +
-      `gl err=${gl.getError()} hand=${this.backend.handSourceInfo} depth=${this.backend.depth?.valid ? 'on' : 'off'} ${this.backend.depthStats ?? ''}`;
+      `gl err=${gl.getError()} hand=${this.backend.handSourceInfo}`;
   }
 
   dispose(): void {
