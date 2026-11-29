@@ -133,9 +133,12 @@ async function runLocal(mode: Mode, file: File | null): Promise<void> {
   }
 }
 
-/** Turn the loaded scene into Gaussian splats (or load the PC's trained splats). Failures fall back to particles only. */
+/**
+ * Turn the loaded scene into Gaussian splats (or load the PC's trained splats). Failures fall back to particles only.
+ * The placed scene stays as particles by default (preferred look, and lighter on the phone GPU); `?splat` turns splats on.
+ */
 async function prepareSplats(c: AirdropCloud, splatUrl?: string): Promise<void> {
-  if (params.has('nosplat')) return;
+  if (!params.has('splat') || params.has('nosplat')) return;
   setProgress(100, 'Building Gaussian splats');
   try {
     if (splatUrl) await c.loadSplatUrl(splatUrl);
