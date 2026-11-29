@@ -18,6 +18,9 @@ export class XRBackend implements ARBackend {
   private framesSeen = 0;
   private video: HTMLVideoElement | null = null;
   private triedUserMedia = false;
+  /** Hand occlusion: WebXR depth sensing (CPU), converted to metres in a small float texture. */
+  depth: { texture: THREE.DataTexture; uvMatrix: THREE.Matrix4; width: number; height: number; valid: boolean } | null = null;
+  private depthBuf: Float32Array | null = null;
 
   private constructor(
     private readonly renderer: THREE.WebGLRenderer,
@@ -57,8 +60,10 @@ export class XRBackend implements ARBackend {
     await XRBackend.endActive();
     const session = await navigator.xr!.requestSession('immersive-ar', {
       requiredFeatures: ['hit-test', 'local-floor'],
-      optionalFeatures: ['dom-overlay'],
+      optionalFeatures: ['dom-overlay', 'depth-sensing'],
       domOverlay: { root: overlayRoot },
+      // Only used to let the real hand show through the scene (no controls).
+      depthSensing: { usagePreference: ['cpu-optimized'], dataFormatPreference: ['luminance-alpha', 'float32'] },
     } as XRSessionInit);
     XRBackend.active = session;
     let backend: XRBackend | null = null;
@@ -87,6 +92,7 @@ export class XRBackend implements ARBackend {
     this.floorHit = null;
     const ref = this.renderer.xr.getReferenceSpace();
     if (!frame || !ref) return;
+    this.updateDepth(frame, ref);
     const hit = frame.getHitTestResults(this.hitTestSource)[0];
     const pose = hit?.getPose(ref);
     if (!pose) return;
@@ -95,6 +101,43 @@ export class XRBackend implements ARBackend {
     this.hitNormal.setFromMatrixColumn(this.hitMatrix, 1).normalize();
     if (this.hitNormal.dot(UP) < 0.85) return;
     this.floorHit = this.hitPos.setFromMatrixPosition(this.hitMatrix);
+  }
+
+  private updateDepth(frame: XRFrame, ref: XRReferenceSpace): void {
+    const sess = this.session as XRSession & { depthUsage?: string; depthDataFormat?: string };
+    if (sess.depthUsage !== 'cpu-optimized') return;
+    const view = frame.getViewerPose(ref)?.views[0];
+    if (!view) return;
+    let info: { width: number; height: number; data: ArrayBuffer; rawValueToMeters: number;
+      normDepthBufferFromNormView: XRRigidTransform } | null | undefined;
+    try {
+      info = (frame as XRFrame & { getDepthInformation(v: XRView): typeof info }).getDepthInformation(view);
+    } catch {
+      return;
+    }
+    if (!info) {
+      if (this.depth) this.depth.valid = false;
+      return;
+    }
+    const { width: w, height: h } = info;
+    if (!this.depth || this.depth.texture.image.width !== w || this.depth.texture.image.height !== h) {
+      this.depth?.texture.dispose();
+      this.depthBuf = new Float32Array(w * h);
+      const tex = new THREE.DataTexture(this.depthBuf, w, h, THREE.RedFormat, THREE.FloatType);
+      tex.minFilter = tex.magFilter = THREE.NearestFilter;
+      tex.flipY = false;
+      this.depth = { texture: tex, uvMatrix: new THREE.Matrix4(), width: 1, height: 1, valid: false };
+    }
+    const raw = sess.depthDataFormat === 'float32' ? new Float32Array(info.data) : new Uint16Array(info.data);
+    const k = info.rawValueToMeters;
+    const out = this.depthBuf!;
+    for (let i = 0; i < out.length; i++) out[i] = raw[i] * k;
+    this.depth.texture.needsUpdate = true;
+    this.depth.uvMatrix.fromArray(info.normDepthBufferFromNormView.matrix);
+    const layer = this.session.renderState.baseLayer;
+    this.depth.width = layer?.framebufferWidth ?? window.innerWidth * devicePixelRatio;
+    this.depth.height = layer?.framebufferHeight ?? window.innerHeight * devicePixelRatio;
+    this.depth.valid = true;
   }
 
   handFrame(frame?: XRFrame): TexImageSource | null {
@@ -153,6 +196,7 @@ export class XRBackend implements ARBackend {
   private cleanup(): void {
     this.hitTestSource.cancel();
     this.cameraReader?.dispose();
+    this.depth?.texture.dispose();
     (this.video?.srcObject as MediaStream | null)?.getTracks().forEach((t) => t.stop());
   }
 }

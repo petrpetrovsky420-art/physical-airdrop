@@ -22,6 +22,11 @@ export interface CloudUniforms {
   uRevealRadius: THREE.IUniform<number>;
   uNeon: THREE.IUniform<number>;
   uAlpha: THREE.IUniform<number>;
+  uDepth: THREE.IUniform<THREE.Texture | null>;
+  uDepthUv: THREE.IUniform<THREE.Matrix4>;
+  uDepthOn: THREE.IUniform<number>;
+  uOccMax: THREE.IUniform<number>;
+  uViewport: THREE.IUniform<THREE.Vector2>;
 }
 
 /** A reconstructed scene rendered as GPU particles with the AirDrop transition shader. */
@@ -86,6 +91,11 @@ export class AirdropCloud {
       uRevealRadius: { value: 4 },
       uNeon: { value: 0.15 },
       uAlpha: { value: 1 },
+      uDepth: { value: null },
+      uDepthUv: { value: new THREE.Matrix4() },
+      uDepthOn: { value: 0 },
+      uOccMax: { value: 0.8 },
+      uViewport: { value: new THREE.Vector2(1, 1) },
     };
     const material = new THREE.ShaderMaterial({
       uniforms: this.uniforms,
