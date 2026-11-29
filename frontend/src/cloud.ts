@@ -27,6 +27,7 @@ export interface CloudUniforms {
   uDepthOn: THREE.IUniform<number>;
   uOccMax: THREE.IUniform<number>;
   uViewport: THREE.IUniform<THREE.Vector2>;
+  uDepthViz: THREE.IUniform<number>;
 }
 
 /** A reconstructed scene rendered as GPU particles with the AirDrop transition shader. */
@@ -96,6 +97,7 @@ export class AirdropCloud {
       uDepthOn: { value: 0 },
       uOccMax: { value: 0.8 },
       uViewport: { value: new THREE.Vector2(1, 1) },
+      uDepthViz: { value: new URLSearchParams(location.search).has('depthviz') ? 1 : 0 },
     };
     const material = new THREE.ShaderMaterial({
       uniforms: this.uniforms,
