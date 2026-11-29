@@ -89,7 +89,6 @@ attribute float aSize; // per-point splat diameter in metres (scene scale)
 
 varying vec3 vColor;
 varying float vGlow;
-varying float vViewZ;
 
 ${noise}
 
@@ -141,7 +140,6 @@ void main() {
 
   vec4 mv = viewMatrix * vec4(world, 1.0);
   gl_Position = projectionMatrix * mv;
-  vViewZ = -mv.z;
 
   float sizeWorld = mix(uSphereSize, aSize * flatScale * uPointSize * uModelScale, e) * (1.0 + 0.6 * sin(3.14159 * e));
   gl_PointSize = clamp(sizeWorld * projectionMatrix[1][1] * 0.5 * uViewportHeight / max(-mv.z, 0.01), 1.0, 64.0);
@@ -157,28 +155,9 @@ void main() {
 
 export const fragmentShader = /* glsl */ `
 uniform float uAlpha; // < 1: dissolve (screen-door) while the Gaussian splats fade in
-// Real-world occlusion from the phone's depth sensing (WebXR depth-sensing, CPU path): anything real
-// closer than uOccMax metres (your hand) and in front of a point hides it, so the camera image shows.
-uniform sampler2D uDepth;   // metres, R channel
-uniform mat4 uDepthUv;      // normDepthBufferFromNormView
-uniform float uDepthOn;
-uniform float uOccMax;
-uniform vec2 uViewport;     // framebuffer size in pixels
-uniform float uDepthViz;    // ?depthviz: tint points red where something real is within uOccMax
 varying vec3 vColor;
 varying float vGlow;
-varying float vViewZ;
 void main() {
-  if (uDepthOn > 0.5) {
-    vec2 uv = gl_FragCoord.xy / uViewport;
-    vec2 nv = vec2(uv.x, 1.0 - uv.y); // normalized view coords: origin top-left, y down
-    vec2 duv = (uDepthUv * vec4(nv, 0.0, 1.0)).xy;
-    float real = texture2D(uDepth, duv).r;
-    bool near = real > 0.05 && real < uOccMax;
-    if (uDepthViz > 0.5) {
-      if (near) { gl_FragColor = vec4(1.0, 0.1, 0.1, 1.0); return; }
-    } else if (near && real < vViewZ - 0.03) discard;
-  }
   if (uAlpha < 0.999) {
     float h = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
     if (h > uAlpha) discard;
